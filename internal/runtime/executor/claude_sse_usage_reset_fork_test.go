@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -41,13 +42,14 @@ func TestClaudeSSEMultilineUsageSurvivesBufferResetFork(t *testing.T) {
 					}))
 					defer server.Close()
 					pluginName := "test-claude-fork-reset-" + t.Name()
-					plugin := &captureClaudeUsagePlugin{records: make(chan usage.Record, 4)}
+					authID := t.Name() + "-" + uuid.NewString()
+					plugin := &captureClaudeUsagePlugin{authID: authID, records: make(chan usage.Record, 4)}
 					usage.RegisterNamedPlugin(pluginName, plugin)
 					t.Cleanup(func() { usage.RegisterNamedPlugin(pluginName, noopClaudeUsagePlugin{}) })
 					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 					defer cancel()
 					executor := NewClaudeExecutor(&config.Config{})
-					auth := &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL}}
+					auth := &cliproxyauth.Auth{ID: authID, Attributes: map[string]string{"api_key": "test-key", "base_url": server.URL}}
 					result, err := executor.ExecuteStream(ctx, auth, cliproxyexecutor.Request{Model: "claude-opus-5", Payload: []byte(`{"model":"claude-opus-5","messages":[{"role":"user","content":"hi"}],"stream":true}`)}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude, ResponseFormat: format})
 					if err != nil {
 						t.Fatal(err)
