@@ -7,8 +7,9 @@ import (
 )
 
 // antigravitySSEStatusFork retains the upstream mapping except when a
-// permission response derived from an ambiguous RPC envelope could quarantine
-// a credential. An explicit HTTP 403 keeps the upstream handling.
+// permission response derived from an ambiguous RPC envelope could activate
+// ToS deactivation or a pool pause. An explicit HTTP 403 keeps the upstream
+// handling. Independent typed denial evidence may still stop retries.
 func antigravitySSEStatusFork(frame ojson.Result) int {
 	mapped := antigravityInBandErrorStatusCode(frame)
 	if mapped != http.StatusForbidden {
