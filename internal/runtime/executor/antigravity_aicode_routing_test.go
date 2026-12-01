@@ -3456,6 +3456,7 @@ func TestAntigravity403FallbackHonorsAICodeEnabledCreditsFilterE2E(t *testing.T)
 		},
 	}
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
+	primeAntigravityDenialTestCreditsFork(t, ctx, exec, auth)
 	ctx = cliproxyauth.WithAntigravityCredits(ctx)
 
 	req := cliproxyexecutor.Request{
@@ -3577,6 +3578,7 @@ func TestAntigravity403FallbackHonorsOverrideAICodeEnabledCreditsEmptyE2E(t *tes
 		},
 	}
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
+	primeAntigravityDenialTestCreditsFork(t, ctx, exec, auth)
 	paidCtx := cliproxyauth.WithAntigravityCredits(ctx)
 
 	req := cliproxyexecutor.Request{
@@ -3704,6 +3706,7 @@ func TestAntigravity403FallbackHonorsFilterAICodeEnabledCreditsIndexZeroE2E(t *t
 		},
 	}
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
+	primeAntigravityDenialTestCreditsFork(t, ctx, exec, auth)
 	ctx = cliproxyauth.WithAntigravityCredits(ctx)
 
 	req := cliproxyexecutor.Request{
@@ -3988,6 +3991,7 @@ func TestAntigravity403FallbackPreservesConditionalExistPaidCreditsSuppressionE2
 		},
 	}
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
+	primeAntigravityDenialTestCreditsFork(t, ctx, exec, auth)
 	ctx = cliproxyauth.WithAntigravityCredits(ctx)
 	cliproxyauth.StoreAntigravityModelCatalogFull(ctx, auth, map[string]string{"gemini-2.5-pro": "MODEL_GEMINI_25_PRO"}, nil, nil, nil, nil, &cliproxyauth.AntigravityAICodeCatalogMetadata{
 		Experiences:      map[string]string{"gemini-2.5-pro": "antigravity"},
