@@ -23,6 +23,7 @@ func TestAntigravitySSEPermissionStateFork(t *testing.T) {
 	}{
 		{"rpc_tos", `{"error":{"code":7,"status":"PERMISSION_DENIED"` + tosDetails + `}}`, 403, true},
 		{"rpc_tos_no_status", `{"error":{"code":7` + tosDetails + `}}`, 403, true},
+		{"rpc_status_only", `{"error":{"status":"PERMISSION_DENIED"` + tosDetails + `}}`, 403, false},
 		{"http_tos", `{"error":{"code":403,"status":"PERMISSION_DENIED"` + tosDetails + `}}`, 403, true},
 		{"rpc_validation", `{"error":{"code":7,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"VALIDATION_REQUIRED"}]}}`, 403, false},
 		{"rpc_permission", `{"error":{"code":7,"status":"PERMISSION_DENIED"}}`, 403, false},
@@ -83,7 +84,7 @@ func TestAntigravitySSEPermissionStateFork(t *testing.T) {
 					}
 					return
 				}
-				if !errors.As(err, &status) || status.StatusCode() != tc.wantStatus || status.tosViolation != tc.wantPause || status.credentialScoped != (tc.wantPause || tc.name == "rpc_validation") {
+				if !errors.As(err, &status) || status.StatusCode() != tc.wantStatus || status.tosViolation != tc.wantPause || status.credentialScoped != (tc.wantPause || tc.name == "rpc_validation" || tc.name == "rpc_status_only") {
 					t.Fatalf("got %#v, want status %d with TOS=%t", err, tc.wantStatus, tc.wantPause)
 				}
 				if paused := antigravityInTOSPause(cfg, auth); paused != tc.wantPause {
