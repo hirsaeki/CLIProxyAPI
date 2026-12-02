@@ -948,6 +948,20 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 			return true
 		}
 
+		// The apply_patch bridge can emit a complete SSE frame as one slice.
+		// Feed its line boundaries through the terminal tracker as well.
+		emitBridgeOutput := func(output []byte) bool {
+			for {
+				line, rest, found := bytes.Cut(output, []byte("\n"))
+				if !emitTranslatedLine(line) {
+					return false
+				}
+				if !found || len(rest) == 0 {
+					return true
+				}
+				output = rest
+			}
+		}
 		var upstreamEvent string
 		var upstreamFrameData [][]byte
 		observeUpstreamFrameUsage := func() {
@@ -991,7 +1005,7 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 				reporter.PublishFailure(ctx, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
 			}
 			for _, converted := range lines {
-				if !emitTranslatedLine(converted) {
+				if !emitBridgeOutput(converted) {
 					return
 				}
 			}
@@ -1005,7 +1019,7 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 			reporter.PublishFailure(ctx, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
 		}
 		for _, event := range finishEvents {
-			if !emitTranslatedLine(event) {
+			if !emitBridgeOutput(event) {
 				return
 			}
 		}
