@@ -37,8 +37,10 @@ func TestClaudeExecutorStreamTruncationReportsError(t *testing.T) {
 	}))
 	defer server.Close()
 
+	authID := t.Name()
 	pluginName := "test-claude-passthrough-truncation"
 	plugin := &captureClaudeUsagePlugin{
+		authID:  authID,
 		records: make(chan usage.Record, 4),
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
@@ -47,10 +49,13 @@ func TestClaudeExecutorStreamTruncationReportsError(t *testing.T) {
 	})
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
-		"api_key":  "key-123",
-		"base_url": server.URL,
-	}}
+	auth := &cliproxyauth.Auth{
+		ID: authID,
+		Attributes: map[string]string{
+			"api_key":  "key-123",
+			"base_url": server.URL,
+		},
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -113,8 +118,10 @@ func TestClaudeExecutorTranslatedStreamTruncationReportsError(t *testing.T) {
 	}))
 	defer server.Close()
 
+	authID := t.Name()
 	pluginName := "test-claude-translated-truncation"
 	plugin := &captureClaudeUsagePlugin{
+		authID:  authID,
 		records: make(chan usage.Record, 4),
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
@@ -123,10 +130,13 @@ func TestClaudeExecutorTranslatedStreamTruncationReportsError(t *testing.T) {
 	})
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
-		"api_key":  "key-123",
-		"base_url": server.URL,
-	}}
+	auth := &cliproxyauth.Auth{
+		ID: authID,
+		Attributes: map[string]string{
+			"api_key":  "key-123",
+			"base_url": server.URL,
+		},
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -425,8 +435,10 @@ func TestClaudeExecutorStreamErrorEventDoesNotCommitContinuityAndMarksFailed(t *
 	}))
 	defer server.Close()
 
+	authID := t.Name()
 	pluginName := "test-claude-error-event-usage"
 	plugin := &captureClaudeUsagePlugin{
+		authID:  authID,
 		records: make(chan usage.Record, 4),
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
@@ -435,10 +447,13 @@ func TestClaudeExecutorStreamErrorEventDoesNotCommitContinuityAndMarksFailed(t *
 	})
 
 	exec := NewClaudeExecutor(&config.Config{})
-	auth := &cliproxyauth.Auth{Attributes: map[string]string{
-		"api_key":  "key-123",
-		"base_url": server.URL,
-	}}
+	auth := &cliproxyauth.Auth{
+		ID: authID,
+		Attributes: map[string]string{
+			"api_key":  "key-123",
+			"base_url": server.URL,
+		},
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -965,18 +980,22 @@ func TestClaudeExecutorStreamCancel499RecordsLastPacketUsage(t *testing.T) {
 			}))
 			defer server.Close()
 
+			authID := t.Name()
 			pluginName := "test-claude-cancel-499-" + mode.name
-			plugin := &captureClaudeUsagePlugin{records: make(chan usage.Record, 4)}
+			plugin := &captureClaudeUsagePlugin{authID: authID, records: make(chan usage.Record, 4)}
 			usage.RegisterNamedPlugin(pluginName, plugin)
 			t.Cleanup(func() {
 				usage.RegisterNamedPlugin(pluginName, noopClaudeUsagePlugin{})
 			})
 
 			exec := NewClaudeExecutor(&config.Config{})
-			auth := &cliproxyauth.Auth{Attributes: map[string]string{
-				"api_key":  "key-123",
-				"base_url": server.URL,
-			}}
+			auth := &cliproxyauth.Auth{
+				ID: authID,
+				Attributes: map[string]string{
+					"api_key":  "key-123",
+					"base_url": server.URL,
+				},
+			}
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

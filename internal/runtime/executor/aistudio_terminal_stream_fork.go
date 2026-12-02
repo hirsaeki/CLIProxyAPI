@@ -12,15 +12,19 @@ import (
 // A translated zero-output error can be known before its typed result reaches
 // the conductor. If cancellation leaves an undelivered payload in the single
 // producer's buffered channel, replace that payload with the known result.
-func stopAIStudioTranslatedStreamFork(ctx context.Context, retainedErr *error, reporter *helps.UsageReporter, streamUsage *helps.StreamUsageBuffer, out chan cliproxyexecutor.StreamChunk) bool {
-	var terminal statusErr
-	if retainedErr == nil || !errors.As(*retainedErr, &terminal) ||
-		terminal.code != http.StatusBadGateway || !terminal.transientTransport || cap(out) == 0 {
-		return helps.StopTranslatedClaudeStream(ctx, retainedErr, reporter, streamUsage, out)
+func configureAIStudioTerminalDeliveryFork(streamUsage *helps.StreamUsageBuffer, out chan cliproxyexecutor.StreamChunk) {
+	if cap(out) != 0 {
+		streamUsage.SetTranslatedTerminalDeliveryFork(func(ctx context.Context, err error) bool {
+			return deliverAIStudioTerminalErrorFork(ctx, err, out)
+		})
 	}
-	err := *retainedErr
-	*retainedErr = nil
-	helps.PublishTranslatedClaudeStreamFailure(ctx, err, reporter, streamUsage)
+}
+
+func deliverAIStudioTerminalErrorFork(ctx context.Context, err error, out chan cliproxyexecutor.StreamChunk) bool {
+	var terminal statusErr
+	if !errors.As(err, &terminal) || terminal.code != http.StatusBadGateway || !terminal.transientTransport {
+		return false
+	}
 	chunk := cliproxyexecutor.StreamChunk{Err: err}
 	select {
 	case out <- chunk:

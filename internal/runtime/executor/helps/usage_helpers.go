@@ -1041,6 +1041,8 @@ type StreamUsageBuffer struct {
 	geminiImageCount             int64
 	geminiImageDetails           *usage.ImageDetails
 	requestedImageDetails        *usage.ImageDetails
+
+	translatedTerminalDeliveryFork func(context.Context, error) bool
 }
 
 var (

@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -22,11 +21,12 @@ import (
 )
 
 type captureClaudeUsagePlugin struct {
+	authID  string
 	records chan usage.Record
 }
 
 func (p *captureClaudeUsagePlugin) HandleUsage(_ context.Context, record usage.Record) {
-	if p == nil || record.Provider != "claude" {
+	if p == nil || p.authID == "" || record.Provider != "claude" || record.AuthID != p.authID {
 		return
 	}
 	select {
@@ -72,11 +72,11 @@ func TestClaudeExecutor_ExecuteStream_Translated_ClientDisconnectAfterTerminalEv
 		server.Close()
 	}()
 
+	authID := t.Name()
 	pluginName := "test-claude-translated-disconnect"
-	authID := t.Name() + "-" + uuid.NewString()
-	plugin := &captureClaudeSSELimitUsagePluginFork{
-		captureClaudeUsagePlugin: &captureClaudeUsagePlugin{records: make(chan usage.Record, 4)},
-		authID:                   authID,
+	plugin := &captureClaudeUsagePlugin{
+		authID:  authID,
+		records: make(chan usage.Record, 4),
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
 	t.Cleanup(func() {
@@ -171,11 +171,11 @@ func TestClaudeExecutor_ExecuteStream_Passthrough_ClientDisconnectAfterTerminalE
 		server.Close()
 	}()
 
+	authID := t.Name()
 	pluginName := "test-claude-passthrough-disconnect"
-	authID := t.Name() + "-" + uuid.NewString()
-	plugin := &captureClaudeSSELimitUsagePluginFork{
-		captureClaudeUsagePlugin: &captureClaudeUsagePlugin{records: make(chan usage.Record, 4)},
-		authID:                   authID,
+	plugin := &captureClaudeUsagePlugin{
+		authID:  authID,
+		records: make(chan usage.Record, 4),
 	}
 	usage.RegisterNamedPlugin(pluginName, plugin)
 	t.Cleanup(func() {

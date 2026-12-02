@@ -84,6 +84,9 @@ func StopTranslatedClaudeStream(ctx context.Context, retainedErr *error, reporte
 	err := *retainedErr
 	*retainedErr = nil
 	PublishTranslatedClaudeStreamFailure(ctx, err, reporter, streamUsage)
+	if streamUsage != nil && streamUsage.translatedTerminalDeliveryFork != nil && streamUsage.translatedTerminalDeliveryFork(ctx, err) {
+		return true
+	}
 	select {
 	case out <- cliproxyexecutor.StreamChunk{Err: err}:
 		return true
