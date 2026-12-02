@@ -819,18 +819,38 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 			originalRequest = opts.OriginalRequest
 		}
 		bridge := helps.NewApplyPatchResponsesState(opts.SourceFormat, originalRequest, originalRequest)
+		var streamUsage helps.StreamUsageBuffer
+		var terminalDelivered bool
+		var pendingTerminalFrame bool
+		var pendingFailureFrame bool
+		var terminalFailureErr error
+		var failurePublished bool
+		publishStreamFailure := func(errFailure error) {
+			failurePublished = true
+			helps.RecordAPIResponseError(ctx, e.cfg, errFailure)
+			if !streamUsage.PublishFailure(ctx, reporter, errFailure) {
+				reporter.PublishFailure(ctx, errFailure)
+			}
+		}
 		sendFailure := func(errFailure error) {
 			errFailure = statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}
+			failurePublished = true
 			reporter.PublishFailure(ctx, errFailure)
 			select {
 			case out <- cliproxyexecutor.StreamChunk{Err: errFailure}:
 			case <-ctx.Done():
 			}
 		}
-		var streamUsage helps.StreamUsageBuffer
-		var terminalDelivered bool
-		var pendingTerminalFrame bool
 		defer func() {
+			if failurePublished {
+				return
+			}
+			if terminalFailureErr != nil {
+				if !streamUsage.PublishFailure(ctx, reporter, terminalFailureErr) {
+					reporter.PublishFailure(ctx, terminalFailureErr)
+				}
+				return
+			}
 			if errCtx := ctx.Err(); errCtx != nil && !terminalDelivered {
 				if !streamUsage.PublishFailure(ctx, reporter, errCtx) {
 					reporter.PublishFailure(ctx, errCtx)
@@ -840,33 +860,65 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 			streamUsage.Publish(ctx, reporter)
 		}()
 		var param any
+		var frameEvent string
+		var frameData [][]byte
 
-		emitTranslatedLine := func(line []byte) bool {
+		emitTranslatedLine := func(line []byte, alreadyDelivered bool) bool {
 			trimmedLine := bytes.TrimSpace(line)
 			isBlankLine := len(trimmedLine) == 0
-			isTerminalLine := false
-			if bytes.HasPrefix(trimmedLine, dataTag) {
-				dataBytes := bytes.TrimSpace(trimmedLine[len(dataTag):])
-				eventType := ojson.GetBytesNoCopy(dataBytes, "type").String()
-				isTerminalLine = eventType == "response.completed" || eventType == "response.incomplete" || eventType == "response.done"
+			isTerminalFrame := false
+			isFailureFrame := false
+			var failErr statusErr
+			if !isBlankLine {
+				if bytes.HasPrefix(trimmedLine, []byte("event:")) {
+					frameEvent = strings.TrimSpace(string(trimmedLine[len("event:"):]))
+				} else if bytes.HasPrefix(trimmedLine, dataTag) {
+					frameData = append(frameData, bytes.Clone(bytes.TrimSpace(trimmedLine[len(dataTag):])))
+				}
+				if len(frameData) > 0 {
+					joinedData := frameData[0]
+					if len(frameData) > 1 {
+						joinedData = bytes.Join(frameData, []byte("\n"))
+					}
+					dataType := strings.TrimSpace(ojson.GetBytesNoCopy(joinedData, "type").String())
+					isTerminalFrame = kimiResponsesTerminalEvent(dataType) || kimiResponsesTerminalEvent(frameEvent)
+					if !isTerminalFrame {
+						failErr, isFailureFrame = kimiResponsesFrameError(frameEvent, joinedData)
+					}
+				}
 			}
 			helps.RecordApplyPatchStreamFailure(ctx, param, reporter, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
 			if responseFormat == sdktranslator.FormatOpenAIResponse {
-				chunkPayload := make([]byte, len(line)+1)
-				copy(chunkPayload, line)
-				chunkPayload[len(line)] = '\n'
-				select {
-				case out <- cliproxyexecutor.StreamChunk{Payload: chunkPayload}:
-					if isTerminalLine {
-						pendingTerminalFrame = true
-					} else if isBlankLine && pendingTerminalFrame {
+				if !alreadyDelivered {
+					chunkPayload := make([]byte, len(line)+1)
+					copy(chunkPayload, line)
+					chunkPayload[len(line)] = '\n'
+					select {
+					case out <- cliproxyexecutor.StreamChunk{Payload: chunkPayload}:
+					case <-ctx.Done():
+						return false
+					}
+				}
+				if isTerminalFrame {
+					pendingTerminalFrame = true
+					pendingFailureFrame = false
+					terminalFailureErr = nil
+				} else if isFailureFrame {
+					pendingFailureFrame = true
+					terminalFailureErr = failErr
+				} else if isBlankLine {
+					if pendingTerminalFrame {
 						terminalDelivered = true
 						pendingTerminalFrame = false
+					} else if pendingFailureFrame {
+						pendingFailureFrame = false
+					} else if len(frameData) == 0 && openAICompatErrorEvent(frameEvent) && terminalFailureErr == nil {
+						terminalFailureErr = statusErr{code: http.StatusBadGateway, msg: "upstream error event ended without data"}
 					}
-					return true
-				case <-ctx.Done():
-					return false
+					frameEvent = ""
+					frameData = nil
 				}
+				return true
 			}
 			chunks := sdktranslator.TranslateStream(ctx, sdktranslator.FormatOpenAIResponse, responseFormat, req.Model, originalRequest, body, line, &param)
 			helps.RecordApplyPatchStreamFailure(ctx, param, reporter, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
@@ -883,10 +935,63 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 			if helps.StopApplyPatchStream(ctx, param, reporter, out, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}) {
 				return false
 			}
-			if isTerminalLine {
+			if isTerminalFrame {
 				terminalDelivered = true
+				terminalFailureErr = nil
+			} else if isFailureFrame {
+				terminalFailureErr = failErr
+			} else if isBlankLine {
+				if len(frameData) == 0 && openAICompatErrorEvent(frameEvent) && terminalFailureErr == nil {
+					terminalFailureErr = statusErr{code: http.StatusBadGateway, msg: "upstream error event ended without data"}
+				}
+				frameEvent = ""
+				frameData = nil
 			}
 			return true
+		}
+
+		// The bridge emits complete SSE frames for rewritten events. Keep those
+		// frames atomic for downstream preview; track their logical lines only
+		// after the complete frame has been queued.
+		emitBridgeOutput := func(output []byte) bool {
+			alreadyDelivered := responseFormat == sdktranslator.FormatOpenAIResponse && bytes.HasSuffix(output, []byte("\n\n"))
+			if alreadyDelivered {
+				select {
+				case out <- cliproxyexecutor.StreamChunk{Payload: output}:
+				case <-ctx.Done():
+					return false
+				}
+			}
+			for {
+				line, rest, found := bytes.Cut(output, []byte("\n"))
+				if !emitTranslatedLine(line, alreadyDelivered) {
+					return false
+				}
+				if !found || len(rest) == 0 {
+					return true
+				}
+				output = rest
+			}
+		}
+		var upstreamEvent string
+		var upstreamFrameData [][]byte
+		observeUpstreamFrameUsage := func() {
+			if len(upstreamFrameData) == 0 {
+				return
+			}
+			dataBytes := upstreamFrameData[0]
+			if len(upstreamFrameData) > 1 {
+				dataBytes = bytes.Join(upstreamFrameData, []byte("\n"))
+			}
+			eventType := strings.TrimSpace(ojson.GetBytesNoCopy(dataBytes, "type").String())
+			if !kimiResponsesTerminalEvent(eventType) && !kimiResponsesTerminalEvent(upstreamEvent) {
+				return
+			}
+			if usage, ok := helps.ParseCodexUsage(dataBytes); ok && (usage.TotalTokens > 0 || usage.InputTokens > 0) {
+				streamUsage.Observe(usage, true)
+			} else if usage := helps.ParseOpenAIUsage(dataBytes); usage.TotalTokens > 0 || usage.InputTokens > 0 {
+				streamUsage.Observe(usage, true)
+			}
 		}
 
 		for scanner.Scan() {
@@ -894,16 +999,16 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 			helps.AppendAPIResponseChunk(ctx, e.cfg, line)
 			reporter.ObserveResponseModel(line)
 
-			if bytes.HasPrefix(line, dataTag) {
-				dataBytes := bytes.TrimSpace(line[len(dataTag):])
-				eventType := ojson.GetBytesNoCopy(dataBytes, "type").String()
-				if eventType == "response.completed" || eventType == "response.incomplete" || eventType == "response.done" {
-					if usage, ok := helps.ParseCodexUsage(dataBytes); ok && (usage.TotalTokens > 0 || usage.InputTokens > 0) {
-						streamUsage.Observe(usage, true)
-					} else if usage := helps.ParseOpenAIUsage(dataBytes); usage.TotalTokens > 0 || usage.InputTokens > 0 {
-						streamUsage.Observe(usage, true)
-					}
-				}
+			trimmedLine := bytes.TrimSpace(line)
+			if len(trimmedLine) == 0 {
+				upstreamEvent = ""
+				upstreamFrameData = nil
+			} else if bytes.HasPrefix(trimmedLine, []byte("event:")) {
+				upstreamEvent = strings.TrimSpace(string(trimmedLine[len("event:"):]))
+				observeUpstreamFrameUsage()
+			} else if bytes.HasPrefix(trimmedLine, dataTag) {
+				upstreamFrameData = append(upstreamFrameData, bytes.Clone(bytes.TrimSpace(trimmedLine[len(dataTag):])))
+				observeUpstreamFrameUsage()
 			}
 
 			lines, errTransform := bridge.Stream(bytes.Clone(line))
@@ -911,7 +1016,7 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 				reporter.PublishFailure(ctx, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
 			}
 			for _, converted := range lines {
-				if !emitTranslatedLine(converted) {
+				if !emitBridgeOutput(converted) {
 					return
 				}
 			}
@@ -925,7 +1030,7 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 			reporter.PublishFailure(ctx, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
 		}
 		for _, event := range finishEvents {
-			if !emitTranslatedLine(event) {
+			if !emitBridgeOutput(event) {
 				return
 			}
 		}
@@ -938,24 +1043,77 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 			if terminalDelivered && errors.Is(errScan, context.Canceled) {
 				return
 			}
-			helps.RecordAPIResponseError(ctx, e.cfg, errScan)
-			if !streamUsage.PublishFailure(ctx, reporter, errScan) {
-				reporter.PublishFailure(ctx, errScan)
+			if terminalFailureErr != nil && errors.Is(errScan, context.Canceled) {
+				publishStreamFailure(terminalFailureErr)
+				select {
+				case out <- cliproxyexecutor.StreamChunk{Err: terminalFailureErr}:
+				case <-ctx.Done():
+				}
+				return
 			}
+			publishStreamFailure(errScan)
 			select {
 			case out <- cliproxyexecutor.StreamChunk{Err: errScan}:
 			case <-ctx.Done():
 			}
 			return
 		}
-		if pendingTerminalFrame {
-			if !emitTranslatedLine(nil) {
+		if pendingTerminalFrame || pendingFailureFrame {
+			if !emitTranslatedLine(nil, false) {
 				return
 			}
+		}
+		if terminalFailureErr == nil && len(frameData) == 0 && openAICompatErrorEvent(frameEvent) {
+			terminalFailureErr = statusErr{code: http.StatusBadGateway, msg: "upstream error event ended without data"}
+		}
+		if terminalFailureErr != nil {
+			publishStreamFailure(terminalFailureErr)
+			select {
+			case out <- cliproxyexecutor.StreamChunk{Err: terminalFailureErr}:
+			case <-ctx.Done():
+			}
+			return
+		}
+		if ctx.Err() != nil || terminalDelivered {
+			return
+		}
+		truncErr := statusErr{
+			code:            http.StatusBadGateway,
+			msg:             "upstream stream closed before terminal event",
+			cause:           io.ErrUnexpectedEOF,
+			streamTruncated: true,
+		}
+		publishStreamFailure(truncErr)
+		select {
+		case out <- cliproxyexecutor.StreamChunk{Err: truncErr}:
+		case <-ctx.Done():
 		}
 	}()
 
 	return &cliproxyexecutor.StreamResult{Headers: httpResp.Header.Clone(), Chunks: out}, nil
+}
+
+func kimiResponsesTerminalEvent(eventName string) bool {
+	switch strings.TrimSpace(eventName) {
+	case "response.completed", "response.incomplete", "response.done":
+		return true
+	default:
+		return false
+	}
+}
+
+func kimiResponsesFrameError(eventName string, dataBytes []byte) (statusErr, bool) {
+	if errStream, ok := openAICompatStreamDataError(dataBytes, eventName); ok {
+		return errStream, true
+	}
+	if openAICompatErrorEvent(eventName) {
+		msg := strings.TrimSpace(string(dataBytes))
+		if msg == "" {
+			msg = "upstream stream failed"
+		}
+		return statusErr{code: http.StatusBadGateway, msg: msg}, true
+	}
+	return statusErr{}, false
 }
 
 func kimiChunkHasPrimaryFinishReason(payload []byte) bool {

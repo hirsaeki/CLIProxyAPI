@@ -23,6 +23,7 @@ func TestAntigravitySSEPermissionStateFork(t *testing.T) {
 	}{
 		{"rpc_tos", `{"error":{"code":7,"status":"PERMISSION_DENIED"` + tosDetails + `}}`, 403, true},
 		{"rpc_tos_no_status", `{"error":{"code":7` + tosDetails + `}}`, 403, true},
+		{"rpc_status_only", `{"error":{"status":"PERMISSION_DENIED"` + tosDetails + `}}`, 403, false},
 		{"http_tos", `{"error":{"code":403,"status":"PERMISSION_DENIED"` + tosDetails + `}}`, 403, true},
 		{"rpc_validation", `{"error":{"code":7,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"VALIDATION_REQUIRED"}]}}`, 403, false},
 		{"rpc_permission", `{"error":{"code":7,"status":"PERMISSION_DENIED"}}`, 403, false},
@@ -83,8 +84,16 @@ func TestAntigravitySSEPermissionStateFork(t *testing.T) {
 					}
 					return
 				}
-				if !errors.As(err, &status) || status.StatusCode() != tc.wantStatus || status.tosViolation != tc.wantPause || status.credentialScoped != (tc.wantPause || tc.name == "rpc_validation") {
-					t.Fatalf("got %#v, want status %d with TOS=%t", err, tc.wantStatus, tc.wantPause)
+				// v8.1.10 treats a valid typed denial as terminal even when the
+				// envelope's status and code cannot establish HTTP 403 semantics.
+				// It must still not be treated as a TOS deactivation or pool pause.
+				typedDenialWithAmbiguousStatus := tc.wantStatus == http.StatusBadGateway
+				wantCredentialScoped := tc.wantPause || tc.name == "rpc_validation" || tc.name == "rpc_status_only" || typedDenialWithAmbiguousStatus
+				if !errors.As(err, &status) || status.StatusCode() != tc.wantStatus || status.tosViolation != tc.wantPause || status.credentialScoped != wantCredentialScoped {
+					t.Fatalf("got %#v, want status %d with TOS=%t and credentialScoped=%t", err, tc.wantStatus, tc.wantPause, wantCredentialScoped)
+				}
+				if typedDenialWithAmbiguousStatus && !status.requestStop {
+					t.Fatal("typed policy denial with an ambiguous envelope must still stop retries")
 				}
 				if paused := antigravityInTOSPause(cfg, auth); paused != tc.wantPause {
 					t.Fatalf("TOS pause=%v, want %v", paused, tc.wantPause)
