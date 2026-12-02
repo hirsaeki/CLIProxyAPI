@@ -305,10 +305,10 @@ func TestAIStudioExecutorExecuteStartsTTFTBeforeRelayWait(t *testing.T) {
 		clientDone <- nil
 	}()
 
-	plugin := &captureAIStudioUsagePlugin{authID: authID, records: make(chan usage.Record, 16)}
+	plugin := &captureAIStudioScopedUsagePluginFork{authID: authID, records: make(chan usage.Record, 16)}
 	usage.RegisterNamedPlugin(t.Name(), plugin)
 	t.Cleanup(func() {
-		usage.RegisterNamedPlugin(t.Name(), &captureAIStudioUsagePlugin{})
+		usage.RegisterNamedPlugin(t.Name(), &captureAIStudioScopedUsagePluginFork{})
 	})
 	exec := NewAIStudioExecutor(&config.Config{}, "aistudio", relay)
 	ctx := cliproxyexecutor.WithUpstreamAttemptTracker(context.Background())
@@ -333,13 +333,11 @@ func TestAIStudioExecutorExecuteStartsTTFTBeforeRelayWait(t *testing.T) {
 }
 
 type captureAIStudioUsagePlugin struct {
-	authID  string
 	records chan usage.Record
 }
 
 func (p *captureAIStudioUsagePlugin) HandleUsage(_ context.Context, record usage.Record) {
-	// Usage from a previous test can still be pending when this fixture registers.
-	if p == nil || record.Provider != "aistudio" || record.AuthID != p.authID {
+	if p == nil {
 		return
 	}
 	select {
