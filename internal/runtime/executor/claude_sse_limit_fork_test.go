@@ -126,3 +126,10 @@ func TestClaudeExecutorSSEEventLimitFork(t *testing.T) {
 		})
 	}
 }
+
+// uniqueClaudeUsageFixtureIDFork binds the capture to this test invocation,
+// not just its name, because the usage dispatcher outlives a -count iteration.
+func uniqueClaudeUsageFixtureIDFork(plugin *captureClaudeUsagePlugin) string {
+	plugin.authID += "-" + uuid.NewString()
+	return plugin.authID
+}

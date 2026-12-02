@@ -78,6 +78,7 @@ func TestClaudeExecutor_ExecuteStream_Translated_ClientDisconnectAfterTerminalEv
 		authID:  authID,
 		records: make(chan usage.Record, 4),
 	}
+	authID = uniqueClaudeUsageFixtureIDFork(plugin)
 	usage.RegisterNamedPlugin(pluginName, plugin)
 	t.Cleanup(func() {
 		usage.RegisterNamedPlugin(pluginName, noopClaudeUsagePlugin{})
@@ -177,6 +178,7 @@ func TestClaudeExecutor_ExecuteStream_Passthrough_ClientDisconnectAfterTerminalE
 		authID:  authID,
 		records: make(chan usage.Record, 4),
 	}
+	authID = uniqueClaudeUsageFixtureIDFork(plugin)
 	usage.RegisterNamedPlugin(pluginName, plugin)
 	t.Cleanup(func() {
 		usage.RegisterNamedPlugin(pluginName, noopClaudeUsagePlugin{})
