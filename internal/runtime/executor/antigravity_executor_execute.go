@@ -1347,9 +1347,17 @@ claudeLegLoop:
 					// degrade into a synthetic zero-output 502 or truncated HTTP 200 response.
 					unwrappedPayload := helps.UnwrapGoogleRPCErrorObjectBytes(payload)
 					if errorResult, okErr := extractAntigravityInBandError(unwrappedPayload); okErr {
-						statusCode := antigravityInBandErrorStatusCode(errorResult)
+						statusCode, ambiguousPermission := classifyAntigravitySSEPermissionFork(errorResult)
 						if errClose := httpResp.Body.Close(); errClose != nil {
 							log.Errorf("antigravity executor: close response body error: %v", errClose)
+						}
+						if ambiguousPermission {
+							headers := antigravityInBandSSEHeaders(httpResp.Header)
+							logAntigravityUpstreamDiagnostics(auth, statusCode, headers, unwrappedPayload)
+							err = statusErr{code: statusCode, msg: string(unwrappedPayload)}
+							helps.RecordAPIResponseError(ctx, e.cfg, err)
+							reporter.PublishFailure(ctx, err)
+							return resp, err
 						}
 						// Non-stream Claude aggregation emits nothing downstream until completion,
 						// so fallback remains safe even if earlier metadata frames were buffered.

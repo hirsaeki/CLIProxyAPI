@@ -382,7 +382,7 @@ func (e *AntigravityExecutor) buildAntigravityUpstreamHTTPRequest(
 		payloadLog = append([]byte(nil), payload...)
 	}
 
-	httpReq, errReq := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bodyReader)
+	httpReq, errReq := helps.NewAntigravityRequestWithValidatedSchemas(ctx, http.MethodPost, fullURL, bodyReader)
 	if errReq != nil {
 		return nil, errReq
 	}

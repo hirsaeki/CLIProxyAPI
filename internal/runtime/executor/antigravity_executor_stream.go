@@ -919,7 +919,16 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 
 					unwrappedPayload := helps.UnwrapGoogleRPCErrorObjectBytes(payload)
 					if errorResult, okErr := extractAntigravityInBandError(unwrappedPayload); okErr {
-						statusCode := antigravityInBandErrorStatusCode(errorResult)
+						statusCode, ambiguousPermission := classifyAntigravitySSEPermissionFork(errorResult)
+						if ambiguousPermission {
+							headers := antigravityInBandSSEHeaders(resp.Header)
+							logAntigravityUpstreamDiagnostics(auth, statusCode, headers, unwrappedPayload)
+							streamErr = statusErr{code: statusCode, msg: string(unwrappedPayload)}
+							stopDeliverySupport()
+							helps.RecordAPIResponseError(ctx, e.cfg, streamErr)
+							emitChunk(cliproxyexecutor.StreamChunk{Err: streamErr})
+							return
+						}
 						if usingAICode {
 							// Pass wire HTTP status 0 for HTTP 200 in-band SSE frames so strict
 							// 06 §19.3 zero-ErrorInfo 403 PERMISSION_DENIED fallback never fires on HTTP 200.
