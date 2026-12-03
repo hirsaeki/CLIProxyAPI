@@ -312,14 +312,14 @@ func (w *responsesWebsocketWriter) closeWithPayloadAndCloseFrame(payload []byte,
 	if !w.closing.CompareAndSwap(false, true) {
 		return false, nil
 	}
+	if hook := responsesWebsocketBeforeTerminalWriteHook.Load(); hook != nil && *hook != nil {
+		(*hook)()
+	}
 	if !w.writeMu.TryLock() {
 		return false, w.conn.Close()
 	}
 	defer w.writeMu.Unlock()
 
-	if hook := responsesWebsocketBeforeTerminalWriteHook.Load(); hook != nil && *hook != nil {
-		(*hook)()
-	}
 	errWrite := w.conn.WriteMessage(websocket.TextMessage, payload)
 	if errWrite == nil && closeCode > 0 {
 		closePayload := websocket.FormatCloseMessage(closeCode, truncateWebsocketCloseReason(closeReason, wsCloseReasonMaxBytes))
