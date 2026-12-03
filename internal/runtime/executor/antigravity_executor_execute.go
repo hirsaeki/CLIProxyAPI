@@ -1347,14 +1347,20 @@ claudeLegLoop:
 					// degrade into a synthetic zero-output 502 or truncated HTTP 200 response.
 					unwrappedPayload := helps.UnwrapGoogleRPCErrorObjectBytes(payload)
 					if errorResult, okErr := extractAntigravityInBandError(unwrappedPayload); okErr {
-						statusCode, ambiguousPermission := classifyAntigravitySSEPermissionFork(errorResult)
+						statusCode := antigravityInBandErrorStatusCode(errorResult)
+						var ambiguousPermission bool
+						if !usingAICode {
+							// The fork guard predates the AICode route. Keep the
+							// upstream AICode status/fallback contract intact.
+							statusCode, ambiguousPermission = classifyAntigravitySSEPermissionFork(errorResult)
+						}
 						if errClose := httpResp.Body.Close(); errClose != nil {
 							log.Errorf("antigravity executor: close response body error: %v", errClose)
 						}
 						if ambiguousPermission {
 							headers := antigravityInBandSSEHeaders(httpResp.Header)
 							logAntigravityUpstreamDiagnostics(auth, statusCode, headers, unwrappedPayload)
-							err = statusErr{code: statusCode, msg: string(unwrappedPayload)}
+							err = statusErr{code: statusCode, msg: "ambiguous Antigravity SSE permission error"}
 							helps.RecordAPIResponseError(ctx, e.cfg, err)
 							reporter.PublishFailure(ctx, err)
 							return resp, err

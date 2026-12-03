@@ -919,11 +919,17 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 
 					unwrappedPayload := helps.UnwrapGoogleRPCErrorObjectBytes(payload)
 					if errorResult, okErr := extractAntigravityInBandError(unwrappedPayload); okErr {
-						statusCode, ambiguousPermission := classifyAntigravitySSEPermissionFork(errorResult)
+						statusCode := antigravityInBandErrorStatusCode(errorResult)
+						var ambiguousPermission bool
+						if !usingAICode {
+							// The fork guard predates the AICode route. Keep the
+							// upstream AICode status/fallback contract intact.
+							statusCode, ambiguousPermission = classifyAntigravitySSEPermissionFork(errorResult)
+						}
 						if ambiguousPermission {
 							headers := antigravityInBandSSEHeaders(resp.Header)
 							logAntigravityUpstreamDiagnostics(auth, statusCode, headers, unwrappedPayload)
-							streamErr = statusErr{code: statusCode, msg: string(unwrappedPayload)}
+							streamErr = statusErr{code: statusCode, msg: "ambiguous Antigravity SSE permission error"}
 							stopDeliverySupport()
 							helps.RecordAPIResponseError(ctx, e.cfg, streamErr)
 							emitChunk(cliproxyexecutor.StreamChunk{Err: streamErr})
