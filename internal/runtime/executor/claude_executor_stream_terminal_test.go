@@ -39,6 +39,66 @@ type noopClaudeUsagePlugin struct{}
 
 func (noopClaudeUsagePlugin) HandleUsage(context.Context, usage.Record) {}
 
+func TestCaptureClaudeUsagePlugin_IgnoresOtherAuthIDs(t *testing.T) {
+	authID := t.Name()
+	plugin := &captureClaudeUsagePlugin{
+		authID:  authID,
+		records: make(chan usage.Record, 4),
+	}
+
+	plugin.HandleUsage(context.Background(), usage.Record{
+		Provider: "claude",
+		AuthID:   "other-claude-fixture",
+		Failed:   true,
+		Detail:   usage.Detail{InputTokens: 999, OutputTokens: 888},
+	})
+	plugin.HandleUsage(context.Background(), usage.Record{
+		Provider: "claude",
+		AuthID:   "",
+		Failed:   true,
+		Detail:   usage.Detail{InputTokens: 777, OutputTokens: 666},
+	})
+	plugin.HandleUsage(context.Background(), usage.Record{
+		Provider: "openai",
+		AuthID:   authID,
+		Detail:   usage.Detail{InputTokens: 555, OutputTokens: 444},
+	})
+
+	select {
+	case rec := <-plugin.records:
+		t.Fatalf("captured foreign usage record (provider=%q, authID=%q), want it ignored", rec.Provider, rec.AuthID)
+	default:
+	}
+
+	plugin.HandleUsage(context.Background(), usage.Record{
+		Provider: "claude",
+		AuthID:   authID,
+		Detail:   usage.Detail{InputTokens: 100, OutputTokens: 15},
+	})
+
+	select {
+	case rec := <-plugin.records:
+		if rec.AuthID != authID || rec.Detail.InputTokens != 100 || rec.Detail.OutputTokens != 15 {
+			t.Fatalf("unexpected captured record: %+v", rec)
+		}
+	default:
+		t.Fatal("expected matching Claude usage record to be captured")
+	}
+
+	unscoped := &captureClaudeUsagePlugin{
+		records: make(chan usage.Record, 1),
+	}
+	unscoped.HandleUsage(context.Background(), usage.Record{
+		Provider: "claude",
+		AuthID:   "",
+	})
+	select {
+	case rec := <-unscoped.records:
+		t.Fatalf("unscoped capture plugin unexpectedly captured record: %+v", rec)
+	default:
+	}
+}
+
 func TestClaudeExecutor_ExecuteStream_Translated_ClientDisconnectAfterTerminalEventIsNotFailed(t *testing.T) {
 	const streamData = "event: message_start\n" +
 		`data: {"type":"message_start","message":{"id":"msg_123","type":"message","role":"assistant","content":[],"model":"claude-opus-5","stop_reason":null,"usage":{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}` + "\n\n" +
