@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
@@ -246,7 +247,7 @@ func TestApplyPatchBridgeLiveHTTPPreviewMatrix(t *testing.T) {
 			for _, version := range []string{"0.137.0", "0.153.4", "cpa"} {
 				applyPatchTestCatalog(t, gateway, version)
 			}
-			ctx, cancel := context.WithCancel(t.Context())
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			payload, errSetBytes := ojson.SetBytes(applyPatchTestRequest(), "stream", true)
 			if errSetBytes != nil {
