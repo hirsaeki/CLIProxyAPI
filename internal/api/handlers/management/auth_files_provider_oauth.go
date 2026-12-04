@@ -1980,9 +1980,129 @@ func jsonPayloadsEqualOrBytesEqual(left, right []byte) bool {
 
 var errPluginRollbackSuperseded = errors.New("plugin login rollback superseded")
 
+const maxPluginRollbackSymlinkDepth = 40
+
+func splitRawPathParentAndBase(rawPath string) (parent, base string, ok bool) {
+	if rawPath == "" || os.IsPathSeparator(rawPath[len(rawPath)-1]) {
+		return "", "", false
+	}
+	volLen := len(filepath.VolumeName(rawPath))
+	sepIdx := -1
+	for i := len(rawPath) - 1; i >= volLen; i-- {
+		if os.IsPathSeparator(rawPath[i]) {
+			sepIdx = i
+			break
+		}
+	}
+	if sepIdx < volLen {
+		base = rawPath[volLen:]
+		if base == "" || base == "." || base == ".." {
+			return "", "", false
+		}
+		if volLen > 0 {
+			return rawPath[:volLen] + ".", base, true
+		}
+		return ".", base, true
+	}
+	base = rawPath[sepIdx+1:]
+	if base == "" || base == "." || base == ".." {
+		return "", "", false
+	}
+	return rawPath[:sepIdx+1], base, true
+}
+
+func resolveParentThenJoinBase(baseDir, rawPath string) (string, error) {
+	rawParent, base, ok := splitRawPathParentAndBase(rawPath)
+	if !ok {
+		return "", fmt.Errorf("invalid rollback target path %q", rawPath)
+	}
+	candidateParent := rawParent
+	if !filepath.IsAbs(rawPath) && len(filepath.VolumeName(rawPath)) == 0 && !os.IsPathSeparator(rawPath[0]) {
+		if baseDir == "" {
+			baseDir = "."
+		}
+		if rawParent == "." {
+			candidateParent = baseDir
+		} else if os.IsPathSeparator(baseDir[len(baseDir)-1]) {
+			candidateParent = baseDir + rawParent
+		} else {
+			candidateParent = baseDir + string(os.PathSeparator) + rawParent
+		}
+	}
+	resolvedParent, errParent := filepath.EvalSymlinks(candidateParent)
+	if errParent != nil {
+		return "", errParent
+	}
+	parentInfo, errStat := os.Stat(resolvedParent)
+	if errStat != nil {
+		return "", errStat
+	}
+	if !parentInfo.IsDir() {
+		return "", fmt.Errorf("parent path %q is not a directory", resolvedParent)
+	}
+	return filepath.Join(resolvedParent, base), nil
+}
+
+func resolvePluginRollbackTargetPath(diskPath string) (string, error) {
+	info, errLstat := os.Lstat(diskPath)
+	if errLstat != nil {
+		if os.IsNotExist(errLstat) {
+			if resolved, errParent := resolveParentThenJoinBase("", diskPath); errParent == nil {
+				return resolved, nil
+			}
+			return diskPath, nil
+		}
+		return "", errLstat
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		if resolved, errParent := resolveParentThenJoinBase("", diskPath); errParent == nil {
+			return resolved, nil
+		}
+		return diskPath, nil
+	}
+	resolved, errEval := filepath.EvalSymlinks(diskPath)
+	if errEval == nil {
+		return resolved, nil
+	}
+	if !os.IsNotExist(errEval) {
+		return "", errEval
+	}
+
+	current, errInit := resolveParentThenJoinBase("", diskPath)
+	if errInit != nil {
+		return "", errInit
+	}
+	for depth := 0; depth < maxPluginRollbackSymlinkDepth; depth++ {
+		stepInfo, errStep := os.Lstat(current)
+		if errStep != nil {
+			if os.IsNotExist(errStep) {
+				return current, nil
+			}
+			return "", errStep
+		}
+		if stepInfo.Mode()&os.ModeSymlink == 0 {
+			return current, nil
+		}
+		linkTarget, errReadlink := os.Readlink(current)
+		if errReadlink != nil {
+			return "", errReadlink
+		}
+		nextPath, errNext := resolveParentThenJoinBase(filepath.Dir(current), linkTarget)
+		if errNext != nil {
+			return "", errNext
+		}
+		current = nextPath
+	}
+	return "", fmt.Errorf("too many symbolic links resolving %s", diskPath)
+}
+
 func (h *Handler) restoreOverwrittenPluginRecord(ctx context.Context, rb savedPluginRecordRollback, diskPath string) {
-	if diskPath != "" && rb.existedOnDisk {
-		if errWrite := os.WriteFile(diskPath, rb.prevDiskBytes, 0o600); errWrite != nil {
+	diskPath = strings.TrimSpace(diskPath)
+	if diskPath != "" && len(rb.prevDiskBytes) > 0 {
+		targetPath, errResolve := resolvePluginRollbackTargetPath(diskPath)
+		if errResolve != nil {
+			log.WithError(errResolve).WithField("path", diskPath).Warn("failed to restore overwritten plugin auth token")
+		} else if errWrite := misc.WriteFileAtomic(targetPath, rb.prevDiskBytes, 0o600); errWrite != nil {
 			log.WithError(errWrite).WithField("path", diskPath).Warn("failed to restore overwritten plugin auth token")
 		}
 	}
@@ -1993,7 +2113,7 @@ func (h *Handler) restoreOverwrittenPluginRecord(ctx context.Context, rb savedPl
 	if store == nil {
 		return
 	}
-	if _, isFileStore := store.(*sdkAuth.FileTokenStore); isFileStore && diskPath != "" && rb.existedOnDisk {
+	if _, isFileStore := store.(*sdkAuth.FileTokenStore); isFileStore && diskPath != "" && len(rb.prevDiskBytes) > 0 {
 		return
 	}
 	var diskMeta map[string]any
@@ -2086,7 +2206,7 @@ func (h *Handler) rollbackSavedPluginLoginRecords(ctx context.Context, rollbacks
 						return errPluginRollbackSuperseded
 					}
 					if matchesSaved {
-						h.restoreOverwrittenPluginRecord(ctx, rb, diskPath)
+						h.restoreOverwrittenPluginRecordFork(ctx, rb, diskPath)
 					}
 				} else if savedPath != "" {
 					if diskPath != "" {
@@ -2094,7 +2214,7 @@ func (h *Handler) rollbackSavedPluginLoginRecords(ctx context.Context, rollbacks
 							return errPluginRollbackSuperseded
 						}
 					}
-					h.restoreOverwrittenPluginRecord(ctx, rb, diskPath)
+					h.restoreOverwrittenPluginRecordFork(ctx, rb, diskPath)
 				}
 				*current = *rb.prevAuth.Clone()
 				return nil
@@ -2144,7 +2264,7 @@ func (h *Handler) rollbackSavedPluginLoginRecords(ctx context.Context, rollbacks
 									return false
 								}
 								if matchesSaved {
-									h.restoreOverwrittenPluginRecord(ctx, rb, diskPath)
+									h.restoreOverwrittenPluginRecordFork(ctx, rb, diskPath)
 								}
 							}
 						} else if savedPath != "" {
@@ -2182,7 +2302,7 @@ func (h *Handler) rollbackSavedPluginLoginRecords(ctx context.Context, rollbacks
 						diskSuperseded = true
 					}
 				} else {
-					h.restoreOverwrittenPluginRecord(ctx, rb, diskPath)
+					h.restoreOverwrittenPluginRecordFork(ctx, rb, diskPath)
 				}
 			}
 		} else if savedPath != "" {
