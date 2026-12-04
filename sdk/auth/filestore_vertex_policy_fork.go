@@ -18,6 +18,12 @@ import (
 
 func (s *FileTokenStore) SupportsManagedFileAuthFork() bool { return s != nil }
 
+func (s *FileTokenStore) saveManagedVertexModeFork(ctx context.Context, path string, auth *cliproxyauth.Auth) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return patchManagedVertexModeFork(ctx, path, auth)
+}
+
 // patchManagedVertexModeFork runs under FileTokenStore's normal save lock.
 // Update only this top-level policy field, using the latest on-disk document
 // rather than serializing potentially older runtime metadata or token storage.

@@ -21,23 +21,8 @@ import (
 
 // Scope capture before enqueueing: the global usage dispatcher can deliver older
 // tests' records after this plugin is registered, including across -count runs.
-type captureClaudeSSELimitUsagePluginFork struct {
-	*captureClaudeUsagePlugin
-	authID string
-}
-
-func (p *captureClaudeSSELimitUsagePluginFork) HandleUsage(ctx context.Context, record usage.Record) {
-	if record.AuthID != p.authID {
-		return
-	}
-	p.captureClaudeUsagePlugin.HandleUsage(ctx, record)
-}
-
 func TestClaudeSSEUsageCaptureFiltersAuthFork(t *testing.T) {
-	plugin := &captureClaudeSSELimitUsagePluginFork{
-		captureClaudeUsagePlugin: &captureClaudeUsagePlugin{records: make(chan usage.Record, 1)},
-		authID:                   "overflow-fixture",
-	}
+	plugin := &captureClaudeUsagePlugin{records: make(chan usage.Record, 1), authID: "overflow-fixture"}
 	for range 10 {
 		plugin.HandleUsage(context.Background(), usage.Record{Provider: "claude", AuthID: "other-fixture"})
 	}
@@ -82,10 +67,7 @@ func TestClaudeExecutorSSEEventLimitFork(t *testing.T) {
 			defer server.Close()
 			pluginName := "test-claude-sse-limit-" + string(format)
 			authID := t.Name() + "-" + uuid.NewString()
-			plugin := &captureClaudeSSELimitUsagePluginFork{
-				captureClaudeUsagePlugin: &captureClaudeUsagePlugin{records: make(chan usage.Record, 4)},
-				authID:                   authID,
-			}
+			plugin := &captureClaudeUsagePlugin{records: make(chan usage.Record, 4), authID: authID}
 			usage.RegisterNamedPlugin(pluginName, plugin)
 			defer usage.RegisterNamedPlugin(pluginName, noopClaudeUsagePlugin{})
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -143,4 +125,11 @@ func TestClaudeExecutorSSEEventLimitFork(t *testing.T) {
 			}
 		})
 	}
+}
+
+// uniqueClaudeUsageFixtureIDFork binds the capture to this test invocation,
+// not just its name, because the usage dispatcher outlives a -count iteration.
+func uniqueClaudeUsageFixtureIDFork(plugin *captureClaudeUsagePlugin) string {
+	plugin.authID += "-" + uuid.NewString()
+	return plugin.authID
 }

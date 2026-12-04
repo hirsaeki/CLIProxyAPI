@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
@@ -15,7 +17,9 @@ func TestAIStudioCanceledFullBufferKeepsObservedFailureFork(t *testing.T) {
 	out <- cliproxyexecutor.StreamChunk{Payload: []byte("undelivered")}
 	want := newGeminiZeroOutputStatusErr("observed terminal failure")
 	var pending error = want
-	if !stopAIStudioTranslatedStreamFork(ctx, &pending, nil, nil, out) || pending != nil {
+	var streamUsage helps.StreamUsageBuffer
+	configureAIStudioTerminalDeliveryFork(&streamUsage, out)
+	if !helps.StopTranslatedClaudeStream(ctx, &pending, nil, &streamUsage, out) || pending != nil {
 		t.Fatal("observed failure was not consumed")
 	}
 	select {
