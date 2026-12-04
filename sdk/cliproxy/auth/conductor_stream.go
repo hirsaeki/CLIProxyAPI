@@ -236,19 +236,19 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 		var failed bool
 		var sawCompleted bool
 		var sawIncomplete bool
-		var forwardedPayload bool
 		forward := true
 		var rewriter *StreamRewriter
 		if aliasResult.ForceMapping && strings.TrimSpace(aliasResult.OriginalAlias) != "" {
 			rewriter = NewStreamRewriter(StreamRewriteOptions{RewriteModel: aliasResult.OriginalAlias})
 		}
+		var forwardedPayload bool
 		failure := observedStreamFailureFork{
 			auth: auth, provider: provider, resultModel: resultModel, routeModel: routeModel,
 			opts: opts, accessToken: accessToken, start: streamStart,
 			ephemeral: ephemeralResult, executionSeq: executionSeq,
 		}
 		drainCanceled := func() {
-			if !forwardedPayload || failed || ctx.Err() == nil {
+			if !forwardedPayload || failed || sawCompleted || sawIncomplete || ctx == nil || ctx.Err() == nil {
 				discardStreamChunks(remaining)
 				return
 			}
@@ -258,7 +258,7 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 			})
 		}
 		emit := func(chunk cliproxyexecutor.StreamChunk) bool {
-			if forwardedPayload && !failed && ctx.Err() != nil && retainObservedStreamFailureFork(chunk.Err) {
+			if forwardedPayload && !failed && !sawCompleted && !sawIncomplete && ctx != nil && ctx.Err() != nil && retainObservedStreamFailureFork(chunk.Err) {
 				chunk.Err = failure.record(context.WithoutCancel(ctx), m, chunk.Err)
 				failed = true
 			}
