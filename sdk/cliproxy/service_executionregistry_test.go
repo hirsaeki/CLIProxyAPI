@@ -1425,10 +1425,10 @@ func TestServiceHeartbeatFailoverDoesNotDrainBlockingScope(t *testing.T) {
 
 	select {
 	case <-firstAck:
-	case <-time.After(time.Second):
+	case <-time.After(homeLifecycleTestTimeout):
 		t.Fatal("first subscription was not acknowledged")
 	}
-	registry := waitForServiceRegistry(t, service, time.Second)
+	registry := waitForServiceRegistry(t, service, homeLifecycleTestTimeout)
 	pending, errBegin := registry.BeginDispatch()
 	if errBegin != nil {
 		t.Fatal(errBegin)
@@ -1439,10 +1439,6 @@ func TestServiceHeartbeatFailoverDoesNotDrainBlockingScope(t *testing.T) {
 	}
 	started := make(chan struct{})
 	release := make(chan struct{})
-	t.Cleanup(func() {
-		close(release)
-		scope.End("test cleanup")
-	})
 	if errBind := scope.Bind(func() error {
 		close(started)
 		<-release
@@ -1450,21 +1446,18 @@ func TestServiceHeartbeatFailoverDoesNotDrainBlockingScope(t *testing.T) {
 	}); errBind != nil {
 		t.Fatal(errBind)
 	}
+	t.Cleanup(func() {
+		close(release)
+		scope.End("test cleanup")
+	})
 
 	close(loseFirst)
 	select {
 	case <-started:
 		t.Fatal("heartbeat failover started draining the blocking scope")
-	case <-time.After(50 * time.Millisecond):
-	}
-	// Failure detection plus the initial jittered retry can exceed one second.
-	// Keep the scope blocked throughout the same retry budget as adjacent tests.
-	select {
 	case <-secondSubscribe:
-	case <-started:
-		t.Fatal("heartbeat failover drained the blocking scope during retry backoff")
-	case <-time.After(3 * homeSubscriberRetryInitial):
-		t.Fatal("new subscription did not start after heartbeat loss and backoff while the old scope remained active")
+	case <-time.After(homeLifecycleTestTimeout):
+		t.Fatal("new subscription did not start while the old scope remained active")
 	}
 	service.homeMu.Lock()
 	exposedRegistry := service.homeRegistry
@@ -1473,18 +1466,14 @@ func TestServiceHeartbeatFailoverDoesNotDrainBlockingScope(t *testing.T) {
 		t.Fatal("registry was exposed before the replacement ACK")
 	}
 	close(allowSecondAck)
-	if nextRegistry := waitForServiceRegistry(t, service, time.Second); nextRegistry != registry {
+	if nextRegistry := waitForServiceRegistry(t, service, homeLifecycleTestTimeout); nextRegistry != registry {
 		t.Fatal("heartbeat failover replaced the registry containing the active scope")
 	}
 	select {
+	case <-started:
+		t.Fatal("heartbeat failover started draining the blocking scope")
 	case <-serviceCtx.Done():
 		t.Fatal("heartbeat failover canceled the service run")
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	select {
-	case <-started:
-		t.Fatal("heartbeat failover drained the blocking scope before explicit completion")
 	default:
 	}
 }

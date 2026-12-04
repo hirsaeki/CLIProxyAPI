@@ -863,9 +863,11 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 		var frameEvent string
 		var frameData [][]byte
 
-		emitTranslatedLine := func(line []byte, alreadyDelivered bool) bool {
+		emitTranslatedLine := func(line []byte) bool {
 			trimmedLine := bytes.TrimSpace(line)
 			isBlankLine := len(trimmedLine) == 0
+			// Expanded apply_patch SSE frames carry their own trailing blank line inside the data chunk.
+			endsFrame := !isBlankLine && (bytes.HasSuffix(line, []byte("\n\n")) || bytes.HasSuffix(line, []byte("\r\n\r\n")))
 			isTerminalFrame := false
 			isFailureFrame := false
 			var failErr statusErr
@@ -889,36 +891,41 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 			}
 			helps.RecordApplyPatchStreamFailure(ctx, param, reporter, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
 			if responseFormat == sdktranslator.FormatOpenAIResponse {
-				if !alreadyDelivered {
-					chunkPayload := make([]byte, len(line)+1)
-					copy(chunkPayload, line)
-					chunkPayload[len(line)] = '\n'
-					select {
-					case out <- cliproxyexecutor.StreamChunk{Payload: chunkPayload}:
-					case <-ctx.Done():
-						return false
-					}
-				}
-				if isTerminalFrame {
-					pendingTerminalFrame = true
-					pendingFailureFrame = false
-					terminalFailureErr = nil
-				} else if isFailureFrame {
-					pendingFailureFrame = true
-					terminalFailureErr = failErr
-				} else if isBlankLine {
-					if pendingTerminalFrame {
-						terminalDelivered = true
-						pendingTerminalFrame = false
-					} else if pendingFailureFrame {
+				chunkPayload := make([]byte, len(line)+1)
+				copy(chunkPayload, line)
+				chunkPayload[len(line)] = '\n'
+				select {
+				case out <- cliproxyexecutor.StreamChunk{Payload: chunkPayload}:
+					if isTerminalFrame {
+						if endsFrame {
+							terminalDelivered = true
+							pendingTerminalFrame = false
+						} else {
+							pendingTerminalFrame = true
+						}
 						pendingFailureFrame = false
-					} else if len(frameData) == 0 && openAICompatErrorEvent(frameEvent) && terminalFailureErr == nil {
-						terminalFailureErr = statusErr{code: http.StatusBadGateway, msg: "upstream error event ended without data"}
+						terminalFailureErr = nil
+					} else if isFailureFrame {
+						pendingFailureFrame = !endsFrame
+						terminalFailureErr = failErr
+					} else if isBlankLine || endsFrame {
+						if pendingTerminalFrame {
+							terminalDelivered = true
+							pendingTerminalFrame = false
+						} else if pendingFailureFrame {
+							pendingFailureFrame = false
+						} else if len(frameData) == 0 && openAICompatErrorEvent(frameEvent) && terminalFailureErr == nil {
+							terminalFailureErr = statusErr{code: http.StatusBadGateway, msg: "upstream error event ended without data"}
+						}
 					}
-					frameEvent = ""
-					frameData = nil
+					if isBlankLine || endsFrame {
+						frameEvent = ""
+						frameData = nil
+					}
+					return true
+				case <-ctx.Done():
+					return false
 				}
-				return true
 			}
 			chunks := sdktranslator.TranslateStream(ctx, sdktranslator.FormatOpenAIResponse, responseFormat, req.Model, originalRequest, body, line, &param)
 			helps.RecordApplyPatchStreamFailure(ctx, param, reporter, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
@@ -940,39 +947,18 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 				terminalFailureErr = nil
 			} else if isFailureFrame {
 				terminalFailureErr = failErr
-			} else if isBlankLine {
+			} else if isBlankLine || endsFrame {
 				if len(frameData) == 0 && openAICompatErrorEvent(frameEvent) && terminalFailureErr == nil {
 					terminalFailureErr = statusErr{code: http.StatusBadGateway, msg: "upstream error event ended without data"}
 				}
+			}
+			if isBlankLine || endsFrame {
 				frameEvent = ""
 				frameData = nil
 			}
 			return true
 		}
 
-		// The bridge emits complete SSE frames for rewritten events. Keep those
-		// frames atomic for downstream preview; track their logical lines only
-		// after the complete frame has been queued.
-		emitBridgeOutput := func(output []byte) bool {
-			alreadyDelivered := responseFormat == sdktranslator.FormatOpenAIResponse && bytes.HasSuffix(output, []byte("\n\n"))
-			if alreadyDelivered {
-				select {
-				case out <- cliproxyexecutor.StreamChunk{Payload: output}:
-				case <-ctx.Done():
-					return false
-				}
-			}
-			for {
-				line, rest, found := bytes.Cut(output, []byte("\n"))
-				if !emitTranslatedLine(line, alreadyDelivered) {
-					return false
-				}
-				if !found || len(rest) == 0 {
-					return true
-				}
-				output = rest
-			}
-		}
 		var upstreamEvent string
 		var upstreamFrameData [][]byte
 		observeUpstreamFrameUsage := func() {
@@ -1016,7 +1002,7 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 				reporter.PublishFailure(ctx, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
 			}
 			for _, converted := range lines {
-				if !emitBridgeOutput(converted) {
+				if !emitTranslatedLine(converted) {
 					return
 				}
 			}
@@ -1030,7 +1016,7 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 			reporter.PublishFailure(ctx, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
 		}
 		for _, event := range finishEvents {
-			if !emitBridgeOutput(event) {
+			if !emitTranslatedLine(event) {
 				return
 			}
 		}
@@ -1059,7 +1045,7 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 			return
 		}
 		if pendingTerminalFrame || pendingFailureFrame {
-			if !emitTranslatedLine(nil, false) {
+			if !emitTranslatedLine(nil) {
 				return
 			}
 		}
