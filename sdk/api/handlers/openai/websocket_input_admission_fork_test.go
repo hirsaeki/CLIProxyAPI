@@ -36,7 +36,7 @@ func TestWebsocketInputAdmissionAfterIdleReadSpansLossFork(t *testing.T) {
 		// The ping handler runs inside ReadMessage, giving the test a deterministic
 		// barrier after the next read has started but before its text frame arrives.
 		conn.SetPingHandler(func(string) error { close(reading); return nil })
-		input, done := readResponsesWebsocketInput(ctx, cancel, conn, nil, nil, nil, nil, &epoch)
+		input, done := readResponsesWebsocketInput(ctx, cancel, conn, nil, nil, nil, nil, &epoch, nil)
 		admitted <- input
 		<-done
 	}))

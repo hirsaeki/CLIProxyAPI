@@ -309,17 +309,17 @@ func (w *responsesWebsocketWriter) closeWithPayloadAndCloseFrame(payload []byte,
 	if w == nil || w.conn == nil {
 		return false, nil
 	}
-	if !w.closing.CompareAndSwap(false, true) {
+	if !w.claimTerminalPayloadOwnershipFork() {
 		return false, nil
-	}
-	if hook := responsesWebsocketBeforeTerminalWriteHook.Load(); hook != nil && *hook != nil {
-		(*hook)()
 	}
 	if !w.writeMu.TryLock() {
 		return false, w.conn.Close()
 	}
 	defer w.writeMu.Unlock()
 
+	if hook := responsesWebsocketBeforeTerminalWriteHook.Load(); hook != nil && *hook != nil {
+		(*hook)()
+	}
 	errWrite := w.conn.WriteMessage(websocket.TextMessage, payload)
 	if errWrite == nil && closeCode > 0 {
 		closePayload := websocket.FormatCloseMessage(closeCode, truncateWebsocketCloseReason(closeReason, wsCloseReasonMaxBytes))
@@ -584,9 +584,10 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 	localInterrupt := newResponsesLocalInterrupt()
 	// Advanced on every upstream loss: input admitted under an older epoch predates the loss.
 	var inputEpoch atomic.Uint64
+	var clientDisconnected atomic.Bool
 	input, inputDone := readResponsesWebsocketInput(socketCtx, cancelSocket, conn, func(payload []byte) error {
 		return h.forwardResponsesWebsocketInterrupt(socketCtx, passthroughSessionID, payload)
-	}, localInterrupt, writer, wsTimelineLog, &inputEpoch)
+	}, localInterrupt, writer, wsTimelineLog, &inputEpoch, &clientDisconnected)
 	var duplexInput <-chan cliproxyexecutor.WebsocketInput
 	if codexResponseSteering {
 		duplexInput = input

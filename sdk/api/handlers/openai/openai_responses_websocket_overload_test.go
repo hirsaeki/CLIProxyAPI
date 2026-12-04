@@ -707,9 +707,9 @@ func TestResponsesWebsocketMidStreamOverloadConcurrentDisconnectDoesNotCloseEarl
 			<-releaseOwner
 		}
 	}
-	responsesWebsocketBeforeTerminalWriteHook.Store(&hook)
+	responsesWebsocketTerminalOwnershipClaimedForkHook.Store(&hook)
 	t.Cleanup(func() {
-		responsesWebsocketBeforeTerminalWriteHook.Store(nil)
+		responsesWebsocketTerminalOwnershipClaimedForkHook.Store(nil)
 	})
 
 	streamErrCh := make(chan error, 1)
