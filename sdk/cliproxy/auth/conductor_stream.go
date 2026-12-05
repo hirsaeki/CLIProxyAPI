@@ -287,22 +287,22 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 			})
 		}
 		emit := func(chunk cliproxyexecutor.StreamChunk) bool {
-			if forwardedPayload && !failed && !sawCompleted && !sawIncomplete && ctx != nil && ctx.Err() != nil && retainObservedStreamFailureFork(chunk.Err) {
-				chunk.Err = failure.record(context.WithoutCancel(ctx), m, chunk.Err)
-				failed = true
-			}
 			if chunk.Err != nil && !failed {
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					if retryAfterFromError(chunk.Err) != nil {
+					if forwardedPayload && !sawCompleted && !sawIncomplete && retainObservedStreamFailureFork(chunk.Err) {
+						chunk.Err = failure.record(context.WithoutCancel(ctx), m, chunk.Err)
+						failed = true
+					} else if retryAfterFromError(chunk.Err) != nil {
 						m.recordCanceledUpstreamCooldown(ctx, auth, provider, resultModel, routeModel, opts, chunk.Err, ephemeralResult, executionSeq)
 						failed = true
 						return false
-					}
-					if !isRequestScopedError(chunk.Err) {
+					} else if !isRequestScopedError(chunk.Err) {
 						failed = true
 						return false
 					}
 				}
+			}
+			if chunk.Err != nil && !failed {
 				failed = true
 				entry := logEntryWithRequestID(ctx)
 				warnLogUpstreamFailure(ctx, entry, provider, resultModel, auth, time.Since(streamStart), chunk.Err)
