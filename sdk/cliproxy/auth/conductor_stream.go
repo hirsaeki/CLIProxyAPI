@@ -271,13 +271,14 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 			rewriter = NewStreamRewriter(StreamRewriteOptions{RewriteModel: aliasResult.OriginalAlias})
 		}
 		var forwardedPayload bool
+		var sawOtherIncompleteFork bool
 		failure := observedStreamFailureFork{
 			auth: auth, provider: provider, resultModel: resultModel, routeModel: routeModel,
 			opts: opts, accessToken: accessToken, start: streamStart,
 			ephemeral: ephemeralResult, executionSeq: executionSeq,
 		}
 		drainCanceled := func() {
-			if !forwardedPayload || failed || sawCompleted || sawIncomplete || ctx == nil || ctx.Err() == nil {
+			if !forwardedPayload || failed || sawCompleted || sawOtherIncompleteFork || ctx == nil || ctx.Err() == nil {
 				discardStreamChunks(remaining)
 				return
 			}
@@ -289,7 +290,7 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 		emit := func(chunk cliproxyexecutor.StreamChunk) bool {
 			if chunk.Err != nil && !failed {
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					if forwardedPayload && !sawCompleted && !sawIncomplete && retainObservedStreamFailureFork(chunk.Err) {
+					if forwardedPayload && !sawCompleted && !sawOtherIncompleteFork && retainObservedStreamFailureFork(chunk.Err) {
 						chunk.Err = failure.record(context.WithoutCancel(ctx), m, chunk.Err)
 						failed = true
 					} else if retryAfterFromError(chunk.Err) != nil {
@@ -359,6 +360,7 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 			}
 			if chunk.Incomplete {
 				sawIncomplete = true
+				sawOtherIncompleteFork = true
 			}
 			if len(chunk.Payload) == 0 {
 				return true
@@ -369,6 +371,9 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 			}
 			if incompleteChunk {
 				sawIncomplete = true
+				if !strings.EqualFold(provider, "aistudio") || !isAIStudioObservedFailureFrameFork(chunk.Payload) {
+					sawOtherIncompleteFork = true
+				}
 			}
 			payload := rewriteForceMappedStreamChunk(rewriter, chunk.Payload)
 			if len(payload) == 0 {

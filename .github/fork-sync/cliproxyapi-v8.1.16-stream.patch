@@ -1,5 +1,5 @@
 diff --git a/sdk/cliproxy/auth/conductor_stream.go b/sdk/cliproxy/auth/conductor_stream.go
-index 3d6185c0..9cd1eb72 100644
+index 3d6185c0..e46b243b 100644
 --- a/sdk/cliproxy/auth/conductor_stream.go
 +++ b/sdk/cliproxy/auth/conductor_stream.go
 @@ -311,0 +312 @@ func (m *Manager) drainCanceledStreamChunks(
@@ -8,39 +8,46 @@ index 3d6185c0..9cd1eb72 100644
 +		if len(observeFork) != 0 && observeFork[0](err) {
 +			return true
 +		}
-@@ -413,0 +418,14 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
+@@ -413,0 +418,15 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 +		var forwardedPayload bool
++		var sawOtherIncompleteFork bool
 +		failure := observedStreamFailureFork{
 +			auth: auth, provider: provider, resultModel: resultModel, routeModel: routeModel,
 +			opts: opts, accessToken: accessToken, start: streamStart,
 +			ephemeral: ephemeralResult, executionSeq: executionSeq,
 +		}
 +		recordObservedFork := func(err error, ctxErr error) (error, bool) {
-+			if !forwardedPayload || sawCompleted || sawIncomplete || ctxErr == nil ||
++			if !forwardedPayload || sawCompleted || sawOtherIncompleteFork || ctxErr == nil ||
 +				!retainObservedStreamFailureFork(err) ||
 +				!outcomeState.CompareAndSwap(streamOutcomeNone, streamOutcomeFailure) {
 +				return err, false
 +			}
 +			return failure.record(context.WithoutCancel(ctx), m, err), true
 +		}
-@@ -417 +435,4 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
+@@ -417 +436,4 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 -					if shouldRecordCanceledUpstreamError(provider, chunk.Err) {
 +					if err, recorded := recordObservedFork(chunk.Err, ctxErr); recorded {
 +						chunk.Err = err
 +						failed = true
 +					} else if shouldRecordCanceledUpstreamError(provider, chunk.Err) {
-@@ -423,2 +444 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
+@@ -423,2 +445 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 -					}
 -					if !isRequestScopedError(chunk.Err) {
 +					} else if !isRequestScopedError(chunk.Err) {
-@@ -428,0 +449,2 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
+@@ -428,0 +450,2 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 +			}
 +			if chunk.Err != nil && !failed {
-@@ -504,0 +527 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
+@@ -486,0 +510 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
++				sawOtherIncompleteFork = true
+@@ -496,0 +521,3 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
++				if !strings.EqualFold(provider, "aistudio") || !isAIStudioObservedFailureFrameFork(chunk.Payload) {
++					sawOtherIncompleteFork = true
++				}
+@@ -504,0 +532 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 +				forwardedPayload = true
-@@ -511,0 +535 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
+@@ -511,0 +540 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 +				forwardedPayload = true
-@@ -526 +550,4 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
+@@ -526 +555,4 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
 -			if m.drainCanceledStreamChunks(ctx, auth, provider, resultModel, routeModel, opts, ephemeralResult, executionSeq, remaining, &outcomeState) {
 +			if m.drainCanceledStreamChunks(ctx, auth, provider, resultModel, routeModel, opts, ephemeralResult, executionSeq, remaining, &outcomeState, func(err error) bool {
 +				_, recorded := recordObservedFork(err, ctx.Err())
