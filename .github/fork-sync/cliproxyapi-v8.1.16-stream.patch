@@ -1,0 +1,42 @@
+diff --git a/sdk/cliproxy/auth/conductor_stream.go b/sdk/cliproxy/auth/conductor_stream.go
+index 3d6185c0..9b6d8248 100644
+--- a/sdk/cliproxy/auth/conductor_stream.go
++++ b/sdk/cliproxy/auth/conductor_stream.go
+@@ -311,0 +312 @@ func (m *Manager) drainCanceledStreamChunks(
++	observeFork ...func(error) bool,
+@@ -320,0 +322,3 @@ func (m *Manager) drainCanceledStreamChunks(
++		if len(observeFork) != 0 && observeFork[0](err) {
++			return true
++		}
+@@ -413,0 +418,14 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
++		var forwardedPayload bool
++		failure := observedStreamFailureFork{
++			auth: auth, provider: provider, resultModel: resultModel, routeModel: routeModel,
++			opts: opts, accessToken: accessToken, start: streamStart,
++			ephemeral: ephemeralResult, executionSeq: executionSeq,
++		}
++		recordObservedFork := func(err error) (error, bool) {
++			if !forwardedPayload || sawCompleted || sawIncomplete || ctx == nil || ctx.Err() == nil ||
++				!retainObservedStreamFailureFork(err) ||
++				!outcomeState.CompareAndSwap(streamOutcomeNone, streamOutcomeFailure) {
++				return err, false
++			}
++			return failure.record(context.WithoutCancel(ctx), m, err), true
++		}
+@@ -414,0 +433,6 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
++			if !failed {
++				if err, recorded := recordObservedFork(chunk.Err); recorded {
++					chunk.Err = err
++					failed = true
++				}
++			}
+@@ -504,0 +529 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
++				forwardedPayload = true
+@@ -511,0 +537 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
++				forwardedPayload = true
+@@ -526 +552,4 @@ func (m *Manager) wrapStreamResultWithCancel(ctx context.Context, auth *Auth, pr
+-			if m.drainCanceledStreamChunks(ctx, auth, provider, resultModel, routeModel, opts, ephemeralResult, executionSeq, remaining, &outcomeState) {
++			if m.drainCanceledStreamChunks(ctx, auth, provider, resultModel, routeModel, opts, ephemeralResult, executionSeq, remaining, &outcomeState, func(err error) bool {
++				_, recorded := recordObservedFork(err)
++				return recorded
++			}) {
