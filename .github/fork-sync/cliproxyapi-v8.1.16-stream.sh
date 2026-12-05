@@ -18,7 +18,10 @@ git merge-base --is-ancestor "$fork_base" HEAD
 git diff --quiet "$fork_base" HEAD -- . \
     ':(exclude).github/workflows/sync-upstream.yml' \
     ':(exclude).github/fork-sync/cliproxyapi-v8.1.16-stream.sh' \
-    ':(exclude).github/fork-sync/cliproxyapi-v8.1.16-stream.patch'
+    ':(exclude).github/fork-sync/cliproxyapi-v8.1.16-stream.patch' \
+    ':(exclude)internal/util/nocopy_invariant_test.go'
+# This exact test-only blob reviews the existing local Claude UUID copy.
+[[ $(git rev-parse HEAD:internal/util/nocopy_invariant_test.go) == 23f2299fe546a5ad5990413c55e95b5a4acf061d ]]
 [[ $(git merge-base HEAD "$upstream") == "$merge_base" ]]
 [[ $(git diff --name-only --diff-filter=U) == "$path" ]]
 [[ $(git rev-parse ":1:$path") == 5b83dfbd20148bfaf5af9ce8c66fb81e230f11cb ]]
