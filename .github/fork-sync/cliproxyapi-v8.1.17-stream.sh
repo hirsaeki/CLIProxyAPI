@@ -3,11 +3,11 @@
 set -euo pipefail
 
 path=sdk/cliproxy/auth/conductor_stream.go
-patch=.github/fork-sync/cliproxyapi-v8.1.16-stream.patch
+patch=.github/fork-sync/cliproxyapi-v8.1.17-stream.patch
 fork_base=500051617b79e19adc415ddce5d827b0e03890b6
-upstream=925a45feffcf925e6dc92bbea1c25421d8a07074
+upstream=b2e9927fc1f8be7e4c801f1bec58a8fe6c2a3f00
 merge_base=720de54a1f26acd9dc50b08ae7132ba5ba2fbc80
-expected_result=e46b243bf01760327a4b945c436e477dde97f585
+expected_result=e5f8fdf9f344a283bebf4b843d5dd17a47eb4f4a
 
 [[ ${GITHUB_REPOSITORY:-} == hirsaeki/CLIProxyAPI ]]
 [[ ${UPSTREAM_REPO:-} == router-for-me/CLIProxyAPI ]]
@@ -17,8 +17,8 @@ git merge-base --is-ancestor "$fork_base" HEAD
 # The tested application tree must also be unchanged on the fork side.
 git diff --quiet "$fork_base" HEAD -- . \
     ':(exclude).github/workflows/sync-upstream.yml' \
-    ':(exclude).github/fork-sync/cliproxyapi-v8.1.16-stream.sh' \
-    ':(exclude).github/fork-sync/cliproxyapi-v8.1.16-stream.patch' \
+    ':(exclude).github/fork-sync/cliproxyapi-v8.1.17-stream.sh' \
+    ':(exclude).github/fork-sync/cliproxyapi-v8.1.17-stream.patch' \
     ':(exclude)internal/util/nocopy_invariant_test.go' \
     ':(exclude)sdk/cliproxy/auth/conductor_stream.go' \
     ':(exclude)sdk/cliproxy/auth/conductor_stream_cancel_snapshot_fork_test.go' \
@@ -35,7 +35,7 @@ git diff --quiet "$fork_base" HEAD -- . \
 [[ $(git diff --name-only --diff-filter=U) == "$path" ]]
 [[ $(git rev-parse ":1:$path") == 5b83dfbd20148bfaf5af9ce8c66fb81e230f11cb ]]
 [[ $(git rev-parse ":2:$path") == d0bff87f29720aaf3457151bbf3f52c72b89ed8e ]]
-[[ $(git rev-parse ":3:$path") == 3d6185c09b8e8432060c45027e21d9f377c54e9f ]]
+[[ $(git rev-parse ":3:$path") == c25725c24fe8308c37375f10ffe14109c20a0b1b ]]
 [[ $(git ls-files -u -- "$path" | awk '{print $1}' | sort -u) == 100644 ]]
 
 # Resolve in scratch so a failed verification leaves the real index untouched.
@@ -54,4 +54,4 @@ cat "$tmp/$path" > "$path"
 git add -- "$path"
 [[ $(git rev-parse ":$path") == "$expected_result" ]]
 [[ -z $(git ls-files -u) ]]
-echo 'Applied the reviewed v8.1.16 stream resolution to the exact conflict.'
+echo 'Applied the reviewed v8.1.17 stream resolution to the exact conflict.'
