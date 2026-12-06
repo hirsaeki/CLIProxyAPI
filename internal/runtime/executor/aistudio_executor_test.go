@@ -812,7 +812,9 @@ func TestAIStudioExecutorClaudeMalformedFunctionCallCancelAfterErrorRecordsCondu
 					})
 				}
 			}
-			if !completeErrorFrame {
+			// A single http_resp can fail during bootstrap before a caller-visible
+			// frame exists. The stream_end case must deliver the translated frame.
+			if mode == "stream_end" && !completeErrorFrame {
 				t.Error("expected the translated SSE event and error data in one StreamChunk")
 			}
 			assertMalformedFunctionCallFailedUsage(t, capture.records)

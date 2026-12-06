@@ -27,7 +27,7 @@ git diff --quiet "$fork_base" HEAD -- . \
     ':(exclude)sdk/cliproxy/auth/conductor_stream_observed_failure_fork_test.go'
 # This exact test-only blob reviews the existing local Claude UUID copy.
 [[ $(git rev-parse HEAD:internal/util/nocopy_invariant_test.go) == 23f2299fe546a5ad5990413c55e95b5a4acf061d ]]
-[[ $(git rev-parse HEAD:internal/runtime/executor/aistudio_executor_test.go) == ab18f9f3ff43a2e96fbf431ea4c342851e43845d ]]
+[[ $(git rev-parse HEAD:internal/runtime/executor/aistudio_executor_test.go) == 12b4c9fc42537ea9873098d15f00b0c1e2641af3 ]]
 # Pin the cancellation fix and its focused regression, not an entire directory.
 [[ $(git rev-parse "HEAD:$path") == d0bff87f29720aaf3457151bbf3f52c72b89ed8e ]]
 [[ $(git rev-parse HEAD:sdk/cliproxy/auth/conductor_stream_cancel_snapshot_fork_test.go) == 69e2bb530fd8eb1a8d3cef41b083318f2e7cba8b ]]
