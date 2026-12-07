@@ -168,7 +168,7 @@ jobs:
               # never code in the incoming worktree. Unknown conflicts fail closed.
               resolver=$(mktemp)
               trap 'rm -f -- "$resolver"' EXIT
-              git show HEAD:.github/fork-sync/cliproxyapi-v8.1.17-stream.sh > "$resolver"
+              git show HEAD:.github/fork-sync/cliproxyapi-v8.1.18-stream.sh > "$resolver"
               bash "$resolver"
               git commit --no-edit
             fi

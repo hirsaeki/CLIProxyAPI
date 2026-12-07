@@ -1,12 +1,12 @@
 --- a/sdk/cliproxy/auth/conductor_stream.go
 +++ b/sdk/cliproxy/auth/conductor_stream.go
-@@ -312,0 +313 @@
+@@ -315,0 +316 @@
 +	observeFork ...func(error) bool,
-@@ -321,0 +323,3 @@
+@@ -324,0 +326,3 @@
 +		if len(observeFork) != 0 && observeFork[0](err) {
 +			return true
 +		}
-@@ -437,0 +442,16 @@
+@@ -440,0 +445,16 @@
 +		var forwardedPayload bool
 +		var sawOtherIncompleteFork bool
 +		recordObservedFork := func(err error, ctxErr error) (error, bool) {
@@ -23,30 +23,30 @@
 +			}
 +			return failure.record(context.WithoutCancel(ctx), m, err), true
 +		}
-@@ -441 +461,4 @@
+@@ -444 +464,4 @@
 -					if shouldRecordCanceledUpstreamError(provider, chunk.Err) {
 +					if err, recorded := recordObservedFork(chunk.Err, ctxErr); recorded {
 +						chunk.Err = err
 +						failed = true
 +					} else if shouldRecordCanceledUpstreamError(provider, chunk.Err) {
-@@ -447,2 +470 @@
+@@ -450,2 +473 @@
 -					}
 -					if !isRequestScopedError(chunk.Err) {
 +					} else if !isRequestScopedError(chunk.Err) {
-@@ -452,0 +475,2 @@
+@@ -455,0 +478,2 @@
 +			}
 +			if chunk.Err != nil && !failed {
-@@ -511,0 +536 @@
+@@ -514,0 +539 @@
 +				sawOtherIncompleteFork = true
-@@ -521,0 +547,3 @@
+@@ -524,0 +550,3 @@
 +				if !strings.EqualFold(provider, "aistudio") || !isAIStudioObservedFailureFrameFork(chunk.Payload) {
 +					sawOtherIncompleteFork = true
 +				}
-@@ -529,0 +558 @@
+@@ -532,0 +561 @@
 +				forwardedPayload = true
-@@ -536,0 +566 @@
+@@ -539,0 +569 @@
 +				forwardedPayload = true
-@@ -551 +581,4 @@
+@@ -554 +584,4 @@
 -			if m.drainCanceledStreamChunks(ctx, auth, resolveAuth, provider, resultModel, routeModel, opts, ephemeralResult, executionSeq, remaining, &outcomeState) {
 +			if m.drainCanceledStreamChunks(ctx, auth, resolveAuth, provider, resultModel, routeModel, opts, ephemeralResult, executionSeq, remaining, &outcomeState, func(err error) bool {
 +				_, recorded := recordObservedFork(err, ctx.Err())
