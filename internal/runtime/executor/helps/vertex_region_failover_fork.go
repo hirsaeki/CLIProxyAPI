@@ -135,3 +135,62 @@ func VertexRegionBackoffFork(retry int) time.Duration {
 	half := window / 2
 	return half + time.Duration(rand.Int64N(int64(half)+1))
 }
+
+// VertexPayGoBreakerKeyFork identifies a (project, model) pair for short-lived
+// Standard PayGo congestion tracking in priority_on_429 mode.
+type VertexPayGoBreakerKeyFork struct {
+	Project, Model string
+}
+
+const maxVertexPayGoBreakersFork = 4096
+
+// VertexPayGoBreakerFork tracks short-lived Standard PayGo congestion windows
+// so subsequent requests can route directly to Priority PayGo without repeating
+// a 429 round-trip.
+type VertexPayGoBreakerFork struct {
+	mu     sync.Mutex
+	states map[VertexPayGoBreakerKeyFork]time.Time
+}
+
+func (b *VertexPayGoBreakerFork) IsCongested(key VertexPayGoBreakerKeyFork, now time.Time) bool {
+	if b == nil || key.Project == "" || key.Model == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	until, ok := b.states[key]
+	if !ok {
+		return false
+	}
+	if !until.After(now) {
+		delete(b.states, key)
+		return false
+	}
+	return true
+}
+
+func (b *VertexPayGoBreakerFork) MarkCongested(key VertexPayGoBreakerKeyFork, until time.Time) {
+	if b == nil || key.Project == "" || key.Model == "" || until.IsZero() {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.states == nil {
+		b.states = make(map[VertexPayGoBreakerKeyFork]time.Time)
+	}
+	if existing, ok := b.states[key]; ok && !until.After(existing) {
+		return
+	}
+	if len(b.states) >= maxVertexPayGoBreakersFork {
+		now := time.Now()
+		for k, exp := range b.states {
+			if !exp.After(now) {
+				delete(b.states, k)
+			}
+		}
+		if len(b.states) >= maxVertexPayGoBreakersFork {
+			return
+		}
+	}
+	b.states[key] = until
+}

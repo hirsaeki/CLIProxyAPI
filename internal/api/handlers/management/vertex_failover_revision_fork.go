@@ -30,6 +30,7 @@ func vertexFailoverRevisionFork(auth *coreauth.Auth) (string, error) {
 		vertexFailoverRevisionValueFork(auth.Metadata, "location"),
 		vertexFailoverRevisionValueFork(auth.Metadata, vertexlocations.PolicyKeyFork),
 		vertexFailoverRevisionValueFork(auth.Metadata, vertexlocations.ModeKeyFork),
+		vertexFailoverRevisionValueFork(auth.Metadata, vertexlocations.PayGoModeKeyFork),
 	})
 	if err != nil {
 		return "", err

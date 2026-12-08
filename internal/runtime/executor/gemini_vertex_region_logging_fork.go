@@ -2,10 +2,13 @@ package executor
 
 import (
 	"context"
+	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/vertexlocations"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -19,6 +22,8 @@ type vertexRegionTraceFork struct {
 	active     bool
 	lastRegion string
 	primary    string
+	paygoTier  string
+	escalated  bool
 }
 
 func newVertexRegionTraceFork(ctx context.Context, model, primary string) *vertexRegionTraceFork {
@@ -82,9 +87,16 @@ func (t *vertexRegionTraceFork) finish(reason string, status int) {
 	if t == nil || !t.active {
 		return
 	}
-	entry := t.entry().WithFields(log.Fields{
+	fields := log.Fields{
 		"reason": reason, "attempts": t.attempts, "status": status,
-	})
+	}
+	if t.paygoTier != "" && (t.paygoTier != vertexlocations.PayGoTierStandardFork || t.escalated) {
+		fields["paygo_tier"] = t.paygoTier
+	}
+	if t.escalated {
+		fields["escalated"] = true
+	}
+	entry := t.entry().WithFields(fields)
 	if t.lastRegion != "" {
 		entry = entry.WithField("last_region", t.lastRegion)
 	}
@@ -93,4 +105,39 @@ func (t *vertexRegionTraceFork) finish(reason string, status int) {
 	} else {
 		entry.Warn("vertex regional routing finished")
 	}
+}
+
+// observeVertexPayGoUsageFork emits a structured warning when a Priority PayGo
+// request is served by Vertex as Standard PayGo (trafficType == ON_DEMAND).
+// Ordinary requests and matching traffic types emit no extra log.
+func observeVertexPayGoUsageFork(ctx context.Context, req *http.Request, model string, detail usage.Detail) {
+	if req == nil {
+		return
+	}
+	requestedTier := strings.ToLower(strings.TrimSpace(req.Header.Get(vertexLLMSharedRequestTypeHeaderFork)))
+	if requestedTier != vertexlocations.PayGoTierPriorityFork {
+		return
+	}
+	actual := strings.TrimSpace(detail.UpstreamServiceTier)
+	if actual == "" {
+		actual = strings.TrimSpace(detail.ResponseServiceTier)
+	}
+	if !strings.EqualFold(actual, "ON_DEMAND") {
+		return
+	}
+	fields := log.Fields{
+		"requested_tier":      requestedTier,
+		"actual_traffic_type": actual,
+	}
+	if len(model) <= 128 && strings.HasPrefix(model, "gemini-") && strings.IndexFunc(model, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.')
+	}) < 0 {
+		fields["model"] = model
+	}
+	if raw := logging.GetRequestID(ctx); len(raw) == 36 {
+		if id, err := uuid.Parse(raw); err == nil && id.Version() == 7 && id.String() == raw {
+			fields["request_id"] = raw
+		}
+	}
+	log.WithFields(fields).Warn("vertex paygo priority downgraded to standard")
 }

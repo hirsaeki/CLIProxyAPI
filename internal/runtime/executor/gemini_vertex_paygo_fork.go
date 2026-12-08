@@ -5,8 +5,10 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/vertexlocations"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -18,7 +20,10 @@ const (
 	vertexServerTimeoutHeaderFork        = "X-Server-Timeout"
 
 	vertexFlexMaxPayloadBytesFork = 20 << 20
+	vertexPayGoCongestionTTLFork  = 45 * time.Second
 )
+
+var vertexPayGoBreakerFork = &helps.VertexPayGoBreakerFork{}
 
 type vertexPayGoPlanFork struct {
 	tier                        string
@@ -26,6 +31,8 @@ type vertexPayGoPlanFork struct {
 	sendSharedRequestTypeHeader bool
 	flexServerTimeoutSeconds    int
 	fallbackReason              string
+	escalateOn429               bool
+	preEscalated                bool
 	bypass                      bool
 }
 
@@ -91,6 +98,10 @@ func vertexServiceTierFromPayloadFork(payload []byte) string {
 }
 
 func resolveVertexPayGoPlanFork(auth *cliproxyauth.Auth, req *http.Request, opts cliproxyexecutor.Options, model, primary, action string, bodyLen int) vertexPayGoPlanFork {
+	return resolveVertexPayGoPlanWithBreakerFork(auth, req, opts, "", model, primary, action, bodyLen, nil, time.Time{})
+}
+
+func resolveVertexPayGoPlanWithBreakerFork(auth *cliproxyauth.Auth, req *http.Request, opts cliproxyexecutor.Options, project, model, primary, action string, bodyLen int, breaker *helps.VertexPayGoBreakerFork, now time.Time) vertexPayGoPlanFork {
 	plan := vertexPayGoPlanFork{
 		tier:     vertexlocations.PayGoTierStandardFork,
 		location: primary,
@@ -104,34 +115,44 @@ func resolveVertexPayGoPlanFork(auth *cliproxyauth.Auth, req *http.Request, opts
 		return plan
 	}
 
-	requestedTier := ""
+	// Precedence: client explicit header/service_tier > per-model policy > credential default.
+	requestedMode := ""
 	if hdr := strings.ToLower(strings.TrimSpace(req.Header.Get(vertexLLMSharedRequestTypeHeaderFork))); hdr == vertexlocations.PayGoTierPriorityFork || hdr == vertexlocations.PayGoTierFlexFork {
-		requestedTier = hdr
+		requestedMode = hdr
 	}
-	if requestedTier == "" {
-		requestedTier = vertexServiceTierFromPayloadFork(opts.OriginalRequest)
+	if requestedMode == "" {
+		requestedMode = vertexServiceTierFromPayloadFork(opts.OriginalRequest)
 	}
 	var metadata map[string]any
 	if auth != nil {
 		metadata = auth.Metadata
 	}
-	if requestedTier == "" {
-		mode, _ := vertexlocations.CredentialPayGoModeFork(metadata)
-		switch mode {
-		case vertexlocations.PayGoTierPriorityFork, vertexlocations.PayGoTierFlexFork:
-			requestedTier = mode
-		default:
-			requestedTier = vertexlocations.PayGoTierStandardFork
+	if requestedMode == "" {
+		if modelMode, ok := vertexlocations.CredentialPayGoModelModeFork(metadata, model); ok {
+			requestedMode = modelMode
 		}
+	}
+	if requestedMode == "" {
+		requestedMode, _ = vertexlocations.CredentialPayGoModeFork(metadata)
 	}
 
 	sendShared := vertexlocations.CredentialPayGoRequestTypeFork(metadata) == vertexlocations.PayGoRequestTypeSharedFork
+	plan.sendSharedRequestTypeHeader = sendShared
 
-	switch requestedTier {
+	switch requestedMode {
+	case vertexlocations.PayGoModePriorityOn429Fork:
+		if breaker != nil && breaker.IsCongested(helps.VertexPayGoBreakerKeyFork{Project: project, Model: model}, now) {
+			plan.tier = vertexlocations.PayGoTierPriorityFork
+			plan.location = vertexPriorityLocationFork(primary)
+			plan.preEscalated = true
+		} else {
+			plan.tier = vertexlocations.PayGoTierStandardFork
+			plan.location = primary
+			plan.escalateOn429 = true
+		}
 	case vertexlocations.PayGoTierPriorityFork:
 		plan.tier = vertexlocations.PayGoTierPriorityFork
 		plan.location = vertexPriorityLocationFork(primary)
-		plan.sendSharedRequestTypeHeader = sendShared
 	case vertexlocations.PayGoTierFlexFork:
 		if bodyLen > vertexFlexMaxPayloadBytesFork {
 			plan.tier = vertexlocations.PayGoTierStandardFork
@@ -147,7 +168,6 @@ func resolveVertexPayGoPlanFork(auth *cliproxyauth.Auth, req *http.Request, opts
 		}
 		plan.tier = vertexlocations.PayGoTierFlexFork
 		plan.location = "global"
-		plan.sendSharedRequestTypeHeader = sendShared
 		plan.flexServerTimeoutSeconds = vertexlocations.CredentialFlexServerTimeoutFork(metadata)
 	default:
 		plan.tier = vertexlocations.PayGoTierStandardFork
@@ -207,4 +227,18 @@ func vertexTierFilterLocationsFork(tier string, locations []string) []string {
 	default:
 		return locations
 	}
+}
+
+func vertexPriorityEscalationLocationsFork(primary, model string, now time.Time, evidence vertexLocationEvidenceFork) []string {
+	first := vertexPriorityLocationFork(primary)
+	order := []string{first}
+	for _, candidate := range []string{"global", "us", "eu"} {
+		if candidate == first {
+			continue
+		}
+		if evidence != nil && evidence.Supports(model, candidate, now) {
+			order = append(order, candidate)
+		}
+	}
+	return order
 }

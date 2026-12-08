@@ -32,8 +32,15 @@ func patchManagedVertexModeFork(ctx context.Context, path string, auth *cliproxy
 	if auth == nil || auth.Provider != "vertex" {
 		return "", invalid
 	}
-	mode, ok := auth.Metadata[vertexlocations.ModeKeyFork].(string)
-	if !ok || (mode != vertexlocations.ModeAutomaticFork && mode != vertexlocations.ModeOffFork) {
+	mode, hasMode := auth.Metadata[vertexlocations.ModeKeyFork].(string)
+	if hasMode && mode != vertexlocations.ModeAutomaticFork && mode != vertexlocations.ModeOffFork {
+		return "", invalid
+	}
+	paygoMode, hasPayGoMode := auth.Metadata[vertexlocations.PayGoModeKeyFork].(string)
+	if hasPayGoMode && !vertexlocations.ValidPayGoModeFork(paygoMode) {
+		return "", invalid
+	}
+	if !hasMode && !hasPayGoMode {
 		return "", invalid
 	}
 	info, err := os.Lstat(path)
@@ -52,21 +59,24 @@ func patchManagedVertexModeFork(ctx context.Context, path string, auth *cliproxy
 	if !strings.EqualFold(strings.TrimSpace(provider), "vertex") {
 		return "", invalid
 	}
-	modeFields := 0
+	modeFields, paygoFields := 0, 0
 	ojson.ParseBytes(original).ForEach(func(key, _ ojson.Result) bool {
-		if key.String() == vertexlocations.ModeKeyFork {
+		switch key.String() {
+		case vertexlocations.ModeKeyFork:
 			modeFields++
+		case vertexlocations.PayGoModeKeyFork:
+			paygoFields++
 		}
-		return modeFields < 2
+		return modeFields < 2 && paygoFields < 2
 	})
-	if modeFields > 1 {
+	if modeFields > 1 || paygoFields > 1 {
 		return "", invalid
 	}
 	before := cliproxyauth.ManagedFileAuthOriginalMetadataFork(ctx)
 	if before == nil {
 		return "", invalid
 	}
-	for _, key := range []string{"service_account", "location", "project_id", "project", "access_token", "api_key", vertexlocations.ModeKeyFork, vertexlocations.PolicyKeyFork} {
+	for _, key := range []string{"service_account", "location", "project_id", "project", "access_token", "api_key", vertexlocations.ModeKeyFork, vertexlocations.PolicyKeyFork, vertexlocations.PayGoModeKeyFork} {
 		onDisk, diskPresent := disk[key]
 		originalValue, originallyPresent := before[key]
 		if diskPresent != originallyPresent || !reflect.DeepEqual(onDisk, originalValue) {
@@ -74,8 +84,15 @@ func patchManagedVertexModeFork(ctx context.Context, path string, auth *cliproxy
 		}
 	}
 	doc := ojson.NewDoc(original)
-	if err = doc.Set(vertexlocations.ModeKeyFork, mode); err != nil {
-		return "", err
+	if hasMode {
+		if err = doc.Set(vertexlocations.ModeKeyFork, mode); err != nil {
+			return "", err
+		}
+	}
+	if hasPayGoMode {
+		if err = doc.Set(vertexlocations.PayGoModeKeyFork, paygoMode); err != nil {
+			return "", err
+		}
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".vertex-policy-*.tmp")
 	if err != nil {

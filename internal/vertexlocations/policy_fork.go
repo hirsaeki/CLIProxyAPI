@@ -13,6 +13,7 @@ const (
 	ModeLegacyFork    = "legacy"
 
 	PayGoModeKeyFork         = "vertex_paygo_mode"
+	PayGoModelsKeyFork       = "vertex_paygo_models"
 	PayGoRequestTypeKeyFork  = "vertex_paygo_request_type"
 	FlexServerTimeoutKeyFork = "vertex_flex_server_timeout_seconds"
 
@@ -27,6 +28,37 @@ const (
 	DefaultFlexServerTimeoutSecondsFork = 600
 	MaxFlexServerTimeoutSecondsFork     = 1800
 )
+
+// ValidPayGoModeFork reports whether mode is an accepted Vertex PayGo policy value.
+func ValidPayGoModeFork(mode string) bool {
+	switch mode {
+	case PayGoTierStandardFork, PayGoTierPriorityFork, PayGoModePriorityOn429Fork, PayGoTierFlexFork:
+		return true
+	default:
+		return false
+	}
+}
+
+// CredentialPayGoModelModeFork returns a per-model PayGo mode override when
+// configured in metadata[PayGoModelsKeyFork][model].
+func CredentialPayGoModelModeFork(metadata map[string]any, model string) (string, bool) {
+	if metadata == nil || strings.TrimSpace(model) == "" {
+		return "", false
+	}
+	models, ok := metadata[PayGoModelsKeyFork].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	raw, ok := models[model].(string)
+	if !ok {
+		return "", false
+	}
+	normalized := strings.ToLower(strings.TrimSpace(raw))
+	if !ValidPayGoModeFork(normalized) {
+		return "", false
+	}
+	return normalized, true
+}
 
 // CredentialPayGoModeFork returns the normalized PayGo mode configured on a
 // Vertex credential. Unknown or malformed values fail closed to standard.
@@ -47,6 +79,8 @@ func CredentialPayGoModeFork(metadata map[string]any) (mode string, explicit boo
 		return PayGoTierPriorityFork, true
 	case PayGoTierFlexFork:
 		return PayGoTierFlexFork, true
+	case PayGoModePriorityOn429Fork:
+		return PayGoModePriorityOn429Fork, true
 	default:
 		return PayGoTierStandardFork, true
 	}

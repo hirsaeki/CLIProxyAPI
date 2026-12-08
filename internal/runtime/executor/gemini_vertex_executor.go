@@ -655,6 +655,7 @@ func (e *GeminiVertexExecutor) executeWithServiceAccount(ctx context.Context, au
 		return cliproxyexecutor.Response{}, err
 	}
 	gemDetail := helps.ParseGeminiUsage(data)
+	observeVertexPayGoUsageFork(ctx, httpReq, baseModel, gemDetail)
 	helps.ApplyGeminiRequestImageConfig(&gemDetail, body)
 	reporter.Publish(ctx, gemDetail)
 	if responseFormat == sdktranslator.FormatOpenAIResponse {
