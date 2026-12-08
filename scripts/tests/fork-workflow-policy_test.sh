@@ -24,6 +24,7 @@ assert_excluded auto-retarget-main-pr-to-dev.yml retarget "$fork_exclusion && gi
 for job in docker_amd64 docker_arm64 docker_manifest; do
   assert_excluded docker-image.yml "$job" "$fork_exclusion"
 done
+assert_excluded pr-test-build.yml codex-refresh-macos "\${{ !cancelled() && $fork_exclusion }}"
 
 for workflow in sync-upstream.yml docker-image-ghcr.yml release.yaml repository-bundle.yml winget-manifest-test.yml pr-test-build.yml; do
   [[ -s "$workflow_dir/$workflow" ]] || { echo "missing fork workflow: $workflow" >&2; exit 1; }
@@ -31,6 +32,10 @@ done
 grep -Fq 'cron: "17 */4 * * *"' "$workflow_dir/sync-upstream.yml"
 if grep -Fq '"ensure-no-translator-changes"' "$workflow_dir/release.yaml"; then
   echo 'WinGet publication still requires the upstream translator contribution policy' >&2
+  exit 1
+fi
+if grep -Fq 'goos: darwin' "$workflow_dir/release.yaml"; then
+  echo 'release.yaml still includes macOS (darwin) hosted builds' >&2
   exit 1
 fi
 echo 'Fork workflow policy checks passed'
