@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"slices"
@@ -13,6 +15,7 @@ import (
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
+	log "github.com/sirupsen/logrus"
 )
 
 func TestVertexRegionAgentToolFailoverFork(t *testing.T) {
@@ -270,5 +273,152 @@ func TestVertexPayGoHeaderEligibilityAndDedicatedBypassFork(t *testing.T) {
 	plan := resolveVertexPayGoPlanFork(auth, dedicatedReq, cliproxyexecutor.Options{}, model, "global", action, len(mockVertexBodyFork))
 	if !plan.bypass {
 		t.Fatal("dedicated header must bypass PayGo injection")
+	}
+}
+
+func TestVertexPayGoPriorityOn429EscalationAndCircuitBreakerFork(t *testing.T) {
+	const (
+		project = "mock-project-escalation"
+		model   = "gemini-3.1-pro-preview"
+		action  = "generateContent"
+	)
+
+	type recordedAttempt struct {
+		location   string
+		sharedType string
+		reqType    string
+	}
+
+	t.Run("escalates-after-standard-sweep-429-and-trips-breaker", func(t *testing.T) {
+		now := time.Unix(1000, 0)
+		breaker := &helps.VertexPayGoBreakerFork{}
+		var attempts []recordedAttempt
+		client := &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			loc := strings.Split(r.URL.Path, "/")[5]
+			shared := r.Header.Get(vertexLLMSharedRequestTypeHeaderFork)
+			attempts = append(attempts, recordedAttempt{
+				location:   loc,
+				sharedType: shared,
+				reqType:    r.Header.Get(vertexLLMRequestTypeHeaderFork),
+			})
+			_ = r.Body.Close()
+			if shared != vertexlocations.PayGoTierPriorityFork {
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(mockGeneric429Fork))}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"candidates":[]}`))}, nil
+		})}
+
+		router := vertexRegionRouteFork{
+			automatic:         true,
+			tier:              vertexlocations.PayGoTierStandardFork,
+			escalateOn429:     true,
+			sendSharedHeader:  true,
+			priorityLocations: []string{"us", "global"},
+			cooldown:          &helps.VertexRegionCooldownFork{},
+			breaker:           breaker,
+			congestionTTL:     30 * time.Second,
+			now:               func() time.Time { return now },
+			wait:              func(context.Context, time.Duration) error { return nil },
+			delay:             func(int) time.Duration { return time.Second },
+			trace:             newVertexRegionTraceFork(context.Background(), model, "us-central1"),
+		}
+		req, err := http.NewRequest(http.MethodPost, vertexBaseURL("us-central1")+vertexRegionPathFork(project, model, "us-central1", action), strings.NewReader(mockVertexBodyFork))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, stop, err := router.do(client, req, project, model, action, []string{"us-central1", "global"}, 2, 8*time.Second, func(*http.Request) {}, func(*http.Response, []byte) {})
+		if err != nil || !stop || resp == nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("escalation failed: resp=%v stop=%t err=%v", resp, stop, err)
+		}
+		_ = resp.Body.Close()
+
+		want := []recordedAttempt{
+			{location: "us-central1", sharedType: "", reqType: ""},
+			{location: "global", sharedType: "", reqType: ""},
+			{location: "us", sharedType: "priority", reqType: "shared"},
+		}
+		if !slices.Equal(attempts, want) {
+			t.Fatalf("attempts = %+v, want %+v", attempts, want)
+		}
+		if !breaker.IsCongested(helps.VertexPayGoBreakerKeyFork{Project: project, Model: model}, now.Add(10*time.Second)) {
+			t.Fatal("breaker did not record Standard congestion")
+		}
+
+		// Subsequent request while congested routes directly to Priority on first attempt.
+		auth := &cliproxyauth.Auth{Metadata: map[string]any{vertexlocations.PayGoModeKeyFork: vertexlocations.PayGoModePriorityOn429Fork}}
+		req2, err := http.NewRequest(http.MethodPost, vertexBaseURL("us-central1")+vertexRegionPathFork(project, model, "us-central1", action), strings.NewReader(mockVertexBodyFork))
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := resolveVertexPayGoPlanWithBreakerFork(auth, req2, cliproxyexecutor.Options{}, project, model, "us-central1", action, len(mockVertexBodyFork), breaker, now.Add(5*time.Second))
+		if plan.tier != vertexlocations.PayGoTierPriorityFork || plan.location != "us" || !plan.preEscalated {
+			t.Fatalf("congested plan = %+v, want direct priority to us", plan)
+		}
+		if breaker.IsCongested(helps.VertexPayGoBreakerKeyFork{Project: project, Model: model}, now.Add(31*time.Second)) {
+			t.Fatal("breaker stayed congested past TTL")
+		}
+	})
+
+	t.Run("service_tier-precedence-over-model-and-credential-policy", func(t *testing.T) {
+		auth := &cliproxyauth.Auth{
+			Metadata: map[string]any{
+				vertexlocations.PayGoModeKeyFork: vertexlocations.PayGoTierStandardFork,
+				vertexlocations.PayGoModelsKeyFork: map[string]any{
+					model: vertexlocations.PayGoTierFlexFork,
+				},
+			},
+		}
+		req, err := http.NewRequest(http.MethodPost, vertexBaseURL("global")+vertexRegionPathFork(project, model, "global", action), strings.NewReader(mockVertexBodyFork))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Model policy overrides credential default.
+		modelPlan := resolveVertexPayGoPlanFork(auth, req, cliproxyexecutor.Options{}, model, "global", action, len(mockVertexBodyFork))
+		if modelPlan.tier != vertexlocations.PayGoTierFlexFork {
+			t.Fatalf("model policy tier = %q, want flex", modelPlan.tier)
+		}
+		// Client service_tier=fast overrides model policy -> priority.
+		clientPlan := resolveVertexPayGoPlanFork(auth, req, cliproxyexecutor.Options{
+			OriginalRequest: []byte(`{"model":"` + model + `","service_tier":"fast"}`),
+		}, model, "global", action, len(mockVertexBodyFork))
+		if clientPlan.tier != vertexlocations.PayGoTierPriorityFork {
+			t.Fatalf("client service_tier=fast -> %q, want priority", clientPlan.tier)
+		}
+	})
+}
+
+func TestVertexPayGoDowngradeLoggingAndUsageTrafficTypeFork(t *testing.T) {
+	// Verify ParseGeminiUsage maps ON_DEMAND_PRIORITY / ON_DEMAND_FLEX / ON_DEMAND cleanly.
+	for _, trafficType := range []string{"ON_DEMAND_PRIORITY", "ON_DEMAND_FLEX", "ON_DEMAND"} {
+		payload := []byte(`{"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"totalTokenCount":30,"trafficType":"` + trafficType + `"}}`)
+		detail := helps.ParseGeminiUsage(payload)
+		if detail.UpstreamServiceTier != trafficType {
+			t.Fatalf("trafficType %s -> UpstreamServiceTier=%q", trafficType, detail.UpstreamServiceTier)
+		}
+	}
+
+	var buf bytes.Buffer
+	origOut := log.StandardLogger().Out
+	origLevel := log.StandardLogger().GetLevel()
+	log.SetOutput(&buf)
+	log.SetLevel(log.InfoLevel)
+	defer func() {
+		log.SetOutput(origOut)
+		log.SetLevel(origLevel)
+	}()
+
+	req, _ := http.NewRequest(http.MethodPost, "https://aiplatform.googleapis.com/v1/projects/p/locations/global/publishers/google/models/gemini-3.1-pro-preview:generateContent", nil)
+	req.Header.Set(vertexLLMSharedRequestTypeHeaderFork, vertexlocations.PayGoTierPriorityFork)
+
+	// Matching ON_DEMAND_PRIORITY produces no warning.
+	observeVertexPayGoUsageFork(context.Background(), req, "gemini-3.1-pro-preview", helps.ParseGeminiUsage([]byte(`{"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"trafficType":"ON_DEMAND_PRIORITY"}}`)))
+	if buf.Len() != 0 {
+		t.Fatalf("unexpected log for matching priority trafficType: %s", buf.String())
+	}
+
+	// Downgraded ON_DEMAND emits structured warning.
+	observeVertexPayGoUsageFork(context.Background(), req, "gemini-3.1-pro-preview", helps.ParseGeminiUsage([]byte(`{"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"trafficType":"ON_DEMAND"}}`)))
+	if !strings.Contains(buf.String(), "vertex paygo priority downgraded to standard") || !strings.Contains(buf.String(), "ON_DEMAND") {
+		t.Fatalf("missing downgrade warning log: %s", buf.String())
 	}
 }
