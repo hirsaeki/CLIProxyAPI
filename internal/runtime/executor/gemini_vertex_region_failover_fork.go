@@ -39,6 +39,7 @@ var vertexRegionRouterFork = vertexRegionRouteFork{
 
 type vertexRegionRouteFork struct {
 	automatic        bool
+	tier             string
 	cooldown         *helps.VertexRegionCooldownFork
 	now              func() time.Time
 	wait             func(context.Context, time.Duration) error
@@ -91,11 +92,13 @@ func vertexRegionTextModelFork(model string) bool {
 	return vertexlocations.TextModel(model)
 }
 
-// Keep stateful APIs and less predictable translation routes out of the
-// first rollout even if their final payload looks like plain text.
+// Allow stateless translation formats that reach the native generateContent /
+// streamGenerateContent service-account path while excluding stateful APIs.
 func vertexRegionProtocolFork(opts cliproxyexecutor.Options) bool {
 	for _, format := range []sdktranslator.Format{opts.SourceFormat, cliproxyexecutor.ResponseFormatOrSource(opts)} {
-		if format != sdktranslator.FormatGemini && format != sdktranslator.FormatOpenAI {
+		switch format {
+		case sdktranslator.FormatGemini, sdktranslator.FormatOpenAI, sdktranslator.FormatOpenAIResponse, sdktranslator.FormatClaude:
+		default:
 			return false
 		}
 	}
@@ -106,6 +109,42 @@ func vertexRegionPlainTextFork(body []byte) bool {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil || len(payload) == 0 {
 		return false
+	}
+	validPart := func(item map[string]any) bool {
+		if len(item) == 0 {
+			return false
+		}
+		hasPayloadField := false
+		for key, val := range item {
+			switch key {
+			case "text":
+				text, okText := val.(string)
+				if !okText {
+					return false
+				}
+				if text != "" {
+					hasPayloadField = true
+				}
+			case "thought":
+				if _, okBool := val.(bool); !okBool {
+					return false
+				}
+			case "thoughtSignature":
+				if _, okSig := val.(string); !okSig {
+					return false
+				}
+				hasPayloadField = true
+			case "functionCall", "functionResponse", "inlineData", "executableCode", "codeExecutionResult":
+				if _, okMap := val.(map[string]any); !okMap {
+					return false
+				}
+				hasPayloadField = true
+			default:
+				// Reject region-dependent fileData and any unknown part keys.
+				return false
+			}
+		}
+		return hasPayloadField
 	}
 	validContent := func(value any) bool {
 		content, ok := value.(map[string]any)
@@ -123,8 +162,7 @@ func vertexRegionPlainTextFork(body []byte) bool {
 		}
 		for _, part := range parts {
 			item, okPart := part.(map[string]any)
-			text, okText := item["text"].(string)
-			if !okPart || !okText || len(item) != 1 || text == "" {
+			if !okPart || !validPart(item) {
 				return false
 			}
 		}
@@ -167,7 +205,7 @@ func vertexRegionPlainTextFork(body []byte) bool {
 					return false
 				}
 			}
-		case "model", "safetySettings":
+		case "model", "safetySettings", "tools", "toolConfig":
 		default:
 			return false
 		}
@@ -344,11 +382,21 @@ func verifiedVertexRegionsFork(locations []string, model string, now time.Time, 
 }
 
 func (e *GeminiVertexExecutor) doVertexRegionRequestFork(client *http.Client, req *http.Request, auth *cliproxyauth.Auth, opts cliproxyexecutor.Options, project, model, primary, action string, info helps.UpstreamRequestLog) (*http.Response, bool, error) {
+	plan := resolveVertexPayGoPlanFork(auth, req, opts, model, primary, action, len(info.Body))
+	applyVertexPayGoRequestFork(req, plan, project, model, primary, action)
+	effectivePrimary := primary
+	if !plan.bypass && plan.location != "" {
+		effectivePrimary = plan.location
+	}
+	if req != nil {
+		info.Headers = req.Header.Clone()
+	}
 	record := func(attempt *http.Request) {
 		info.URL = attempt.URL.String()
+		info.Headers = attempt.Header.Clone()
 		helps.RecordAPIRequest(req.Context(), e.cfg, info)
 	}
-	locations := vertexRegionLocationsFork(auth, model, primary)
+	locations := vertexTierFilterLocationsFork(plan.tier, vertexRegionLocationsFork(auth, model, effectivePrimary))
 	configured := len(locations)
 	now := time.Now()
 	// Read one immutable snapshot for the ordered plan, then recheck the
@@ -361,7 +409,7 @@ func (e *GeminiVertexExecutor) doVertexRegionRequestFork(client *http.Client, re
 		evidence = snapshot
 	}
 	locations = verifiedVertexRegionsFork(locations, model, now, evidence)
-	if len(locations) < 2 || !vertexRegionProtocolFork(opts) || !vertexRegionRequestEligibleFork(req, project, model, primary, action) || !vertexRegionPlainTextFork(info.Body) {
+	if len(locations) < 2 || !vertexRegionProtocolFork(opts) || !vertexRegionRequestEligibleFork(req, project, model, effectivePrimary, action) || !vertexRegionPlainTextFork(info.Body) {
 		record(req)
 		resp, err := client.Do(req)
 		if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
@@ -383,7 +431,7 @@ func (e *GeminiVertexExecutor) doVertexRegionRequestFork(client *http.Client, re
 			if len(locations) >= 2 {
 				verifiedModel = model
 			}
-			trace := newVertexRegionTraceFork(req.Context(), verifiedModel, primary)
+			trace := newVertexRegionTraceFork(req.Context(), verifiedModel, effectivePrimary)
 			trace.active, trace.attempts = true, 1
 			trace.finish(reason, resp.StatusCode)
 		}
@@ -405,7 +453,8 @@ func (e *GeminiVertexExecutor) doVertexRegionRequestFork(client *http.Client, re
 	router := vertexRegionRouterFork
 	mode, explicit := vertexlocations.CredentialModeFork(auth.Metadata)
 	router.automatic = explicit && mode == vertexlocations.ModeAutomaticFork
-	router.trace = newVertexRegionTraceFork(req.Context(), model, primary)
+	router.tier = plan.tier
+	router.trace = newVertexRegionTraceFork(req.Context(), model, effectivePrimary)
 	router.secondaryAllowed = func(location string, now time.Time) bool {
 		return e.vertexLocations.Supports(model, location, now)
 	}
@@ -436,9 +485,21 @@ func vertexRegionRequestEligibleFork(req *http.Request, project, model, primary,
 			return false
 		}
 	}
-	for key := range req.Header {
+	for key, values := range req.Header {
 		switch strings.ToLower(key) {
-		case "x-vertex-ai-llm-request-type", "x-goog-request-params", "x-goog-user-project", "x-goog-api-key", "host":
+		case "x-vertex-ai-llm-request-type":
+			if len(values) != 1 || !strings.EqualFold(strings.TrimSpace(values[0]), vertexlocations.PayGoRequestTypeSharedFork) {
+				return false
+			}
+		case "x-vertex-ai-llm-shared-request-type":
+			if len(values) != 1 {
+				return false
+			}
+			val := strings.ToLower(strings.TrimSpace(values[0]))
+			if val != vertexlocations.PayGoTierPriorityFork && val != vertexlocations.PayGoTierFlexFork {
+				return false
+			}
+		case "x-goog-request-params", "x-goog-user-project", "x-goog-api-key", "host":
 			return false
 		}
 	}
@@ -493,7 +554,7 @@ func (p vertexRegionRouteFork) do(original *http.Client, req *http.Request, proj
 			p.trace.skip(location, phase, "verification_unavailable")
 			return nil, false, nil
 		}
-		key := helps.VertexRegionKeyFork{Project: project, Model: model, Location: location}
+		key := helps.VertexRegionKeyFork{Project: project, Model: model, Location: location, Tier: p.tier}
 		finish, until, recovering := p.cooldown.Claim(key, now)
 		if finish == nil {
 			reason := "in_flight"
@@ -624,7 +685,7 @@ func (p vertexRegionRouteFork) do(original *http.Client, req *http.Request, proj
 			if location != locations[0] && p.secondaryAllowed != nil && !p.secondaryAllowed(location, now) {
 				continue
 			}
-			due := p.cooldown.Ready(helps.VertexRegionKeyFork{Project: project, Model: model, Location: location}, now)
+			due := p.cooldown.Ready(helps.VertexRegionKeyFork{Project: project, Model: model, Location: location, Tier: p.tier}, now)
 			if local := payGoReady[location]; local.After(due) {
 				due = local
 			}

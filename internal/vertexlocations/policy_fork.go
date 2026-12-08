@@ -1,12 +1,110 @@
 package vertexlocations
 
+import (
+	"strconv"
+	"strings"
+)
+
 const (
 	PolicyKeyFork     = "vertex_region_failover"
 	ModeKeyFork       = "vertex_region_failover_mode"
 	ModeOffFork       = "off"
 	ModeAutomaticFork = "automatic"
 	ModeLegacyFork    = "legacy"
+
+	PayGoModeKeyFork         = "vertex_paygo_mode"
+	PayGoRequestTypeKeyFork  = "vertex_paygo_request_type"
+	FlexServerTimeoutKeyFork = "vertex_flex_server_timeout_seconds"
+
+	PayGoTierStandardFork      = "standard"
+	PayGoTierPriorityFork      = "priority"
+	PayGoTierFlexFork          = "flex"
+	PayGoModePriorityOn429Fork = "priority_on_429"
+
+	PayGoRequestTypeSharedFork = "shared"
+	PayGoRequestTypeAutoFork   = "auto"
+
+	DefaultFlexServerTimeoutSecondsFork = 600
+	MaxFlexServerTimeoutSecondsFork     = 1800
 )
+
+// CredentialPayGoModeFork returns the normalized PayGo mode configured on a
+// Vertex credential. Unknown or malformed values fail closed to standard.
+func CredentialPayGoModeFork(metadata map[string]any) (mode string, explicit bool) {
+	if metadata == nil {
+		return PayGoTierStandardFork, false
+	}
+	raw, present := metadata[PayGoModeKeyFork]
+	if !present {
+		return PayGoTierStandardFork, false
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return PayGoTierStandardFork, true
+	}
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case PayGoTierPriorityFork:
+		return PayGoTierPriorityFork, true
+	case PayGoTierFlexFork:
+		return PayGoTierFlexFork, true
+	case PayGoModePriorityOn429Fork:
+		return PayGoModePriorityOn429Fork, true
+	default:
+		return PayGoTierStandardFork, true
+	}
+}
+
+// CredentialPayGoRequestTypeFork returns whether Vertex PayGo requests should
+// send X-Vertex-AI-LLM-Request-Type: shared ("shared", default) or omit it so
+// Provisioned Throughput is consumed first ("auto").
+func CredentialPayGoRequestTypeFork(metadata map[string]any) string {
+	if metadata == nil {
+		return PayGoRequestTypeSharedFork
+	}
+	if raw, ok := metadata[PayGoRequestTypeKeyFork].(string); ok {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case PayGoRequestTypeAutoFork, "pt_first":
+			return PayGoRequestTypeAutoFork
+		}
+	}
+	return PayGoRequestTypeSharedFork
+}
+
+// CredentialFlexServerTimeoutFork returns the X-Server-Timeout value in seconds
+// for Flex PayGo requests, clamped to [1, MaxFlexServerTimeoutSecondsFork].
+func CredentialFlexServerTimeoutFork(metadata map[string]any) int {
+	if metadata == nil {
+		return DefaultFlexServerTimeoutSecondsFork
+	}
+	raw, present := metadata[FlexServerTimeoutKeyFork]
+	if !present {
+		return DefaultFlexServerTimeoutSecondsFork
+	}
+	var seconds int
+	switch v := raw.(type) {
+	case int:
+		seconds = v
+	case int64:
+		seconds = int(v)
+	case float64:
+		seconds = int(v)
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return DefaultFlexServerTimeoutSecondsFork
+		}
+		seconds = parsed
+	default:
+		return DefaultFlexServerTimeoutSecondsFork
+	}
+	if seconds <= 0 {
+		return DefaultFlexServerTimeoutSecondsFork
+	}
+	if seconds > MaxFlexServerTimeoutSecondsFork {
+		return MaxFlexServerTimeoutSecondsFork
+	}
+	return seconds
+}
 
 // CredentialModeFork distinguishes old policies from an explicitly saved mode.
 // Invalid explicit values fail closed rather than reactivating a legacy policy.

@@ -82,10 +82,13 @@ func TestVertexRegionClassifierAndEligibilityFork(t *testing.T) {
 			t.Errorf("unsafe location accepted: %s", token)
 		}
 	}
-	for _, format := range []sdktranslator.Format{sdktranslator.FormatInteractions, sdktranslator.FormatOpenAIResponse} {
-		if vertexRegionProtocolFork(cliproxyexecutor.Options{SourceFormat: format}) {
-			t.Errorf("stateful source eligible: %s", format)
+	for _, format := range []sdktranslator.Format{sdktranslator.FormatGemini, sdktranslator.FormatOpenAI, sdktranslator.FormatOpenAIResponse, sdktranslator.FormatClaude} {
+		if !vertexRegionProtocolFork(cliproxyexecutor.Options{SourceFormat: format}) {
+			t.Errorf("stateless format rejected: %s", format)
 		}
+	}
+	if vertexRegionProtocolFork(cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatInteractions}) {
+		t.Errorf("stateful source eligible: %s", sdktranslator.FormatInteractions)
 	}
 	for _, model := range []string{"gemini-3-pro-image", "gemini-3.1-flash-tts", "gemini-3.8-live", "gemini-omni-1.2-flash"} {
 		if vertexRegionTextModelFork(model) {
@@ -95,11 +98,23 @@ func TestVertexRegionClassifierAndEligibilityFork(t *testing.T) {
 	if !vertexRegionPlainTextFork([]byte(mockVertexBodyFork)) {
 		t.Fatal("ordinary payload not eligible")
 	}
-	for _, field := range []string{`"cachedContent":"projects/x/locations/us/cachedContents/y"`, `"tools":[{"googleSearch":{}}]`, `"toolConfig":{}`, `"generationConfig":{"responseModalities":["IMAGE"]}`, `"store":true`} {
+	for _, body := range []string{
+		`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"functionDeclarations":[{"name":"read"}]}],"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}}}`,
+		`{"contents":[{"role":"model","parts":[{"thought":true,"text":"thinking","thoughtSignature":"sig-1"},{"functionCall":{"name":"read","args":{}}}]},{"role":"user","parts":[{"functionResponse":{"name":"read","response":{"ok":true}}}]}]}`,
+		`{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"image/png","data":"AA=="}},{"executableCode":{"language":"PYTHON","code":"1+1"}},{"codeExecutionResult":{"outcome":"OUTCOME_OK","output":"2"}}]}]}`,
+	} {
+		if !vertexRegionPlainTextFork([]byte(body)) {
+			t.Fatalf("stateless agent/tool payload rejected: %s", body)
+		}
+	}
+	for _, field := range []string{`"cachedContent":"projects/x/locations/us/cachedContents/y"`, `"generationConfig":{"responseModalities":["IMAGE"]}`, `"generationConfig":{"responseModalities":["AUDIO"]}`, `"store":true`} {
 		body := []byte(strings.Replace(mockVertexBodyFork, "{", "{"+field+",", 1))
 		if vertexRegionPlainTextFork(body) {
 			t.Fatalf("restricted payload eligible: %s", body)
 		}
+	}
+	if vertexRegionPlainTextFork([]byte(`{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"application/pdf","fileUri":"gs://bucket/doc.pdf"}}]}]}`)) {
+		t.Fatal("region-dependent fileData payload eligible")
 	}
 }
 
