@@ -33,7 +33,58 @@ type vertexPayGoPlanFork struct {
 	fallbackReason              string
 	escalateOn429               bool
 	preEscalated                bool
+	regionBound                 bool
 	bypass                      bool
+}
+
+// vertexPayloadHasRegionBoundResourcesFork reports whether a translated Gemini
+// request references region-pinned resources (cachedContent or fileData) that
+// must never be re-routed to a different Vertex location.
+func vertexPayloadHasRegionBoundResourcesFork(body []byte) bool {
+	if len(body) == 0 || !ojson.ValidBytes(body) {
+		return false
+	}
+	root := ojson.ParseBytes(body)
+	for _, key := range []string{"cachedContent", "cached_content"} {
+		if v := root.Get(key); v.Exists() && strings.TrimSpace(v.String()) != "" {
+			return true
+		}
+	}
+	hasFileData := func(content ojson.Result) bool {
+		if !content.IsObject() {
+			return false
+		}
+		parts := content.Get("parts")
+		if !parts.IsArray() {
+			return false
+		}
+		found := false
+		parts.ForEach(func(_, part ojson.Result) bool {
+			if part.Get("fileData").Exists() || part.Get("file_data").Exists() {
+				found = true
+				return false
+			}
+			return true
+		})
+		return found
+	}
+	if contents := root.Get("contents"); contents.IsArray() {
+		found := false
+		contents.ForEach(func(_, item ojson.Result) bool {
+			if hasFileData(item) {
+				found = true
+				return false
+			}
+			return true
+		})
+		if found {
+			return true
+		}
+	}
+	if hasFileData(root.Get("systemInstruction")) || hasFileData(root.Get("system_instruction")) {
+		return true
+	}
+	return false
 }
 
 func vertexPriorityAllowedLocationFork(location string) bool {
@@ -98,13 +149,15 @@ func vertexServiceTierFromPayloadFork(payload []byte) string {
 }
 
 func resolveVertexPayGoPlanFork(auth *cliproxyauth.Auth, req *http.Request, opts cliproxyexecutor.Options, model, primary, action string, bodyLen int) vertexPayGoPlanFork {
-	return resolveVertexPayGoPlanWithBreakerFork(auth, req, opts, "", model, primary, action, bodyLen, nil, time.Time{})
+	return resolveVertexPayGoPlanWithBreakerFork(auth, req, opts, "", model, primary, action, nil, bodyLen, nil, time.Time{})
 }
 
-func resolveVertexPayGoPlanWithBreakerFork(auth *cliproxyauth.Auth, req *http.Request, opts cliproxyexecutor.Options, project, model, primary, action string, bodyLen int, breaker *helps.VertexPayGoBreakerFork, now time.Time) vertexPayGoPlanFork {
+func resolveVertexPayGoPlanWithBreakerFork(auth *cliproxyauth.Auth, req *http.Request, opts cliproxyexecutor.Options, project, model, primary, action string, body []byte, bodyLen int, breaker *helps.VertexPayGoBreakerFork, now time.Time) vertexPayGoPlanFork {
+	regionBound := vertexPayloadHasRegionBoundResourcesFork(body)
 	plan := vertexPayGoPlanFork{
-		tier:     vertexlocations.PayGoTierStandardFork,
-		location: primary,
+		tier:        vertexlocations.PayGoTierStandardFork,
+		location:    primary,
+		regionBound: regionBound,
 	}
 	if req == nil || (action != "generateContent" && action != "streamGenerateContent") {
 		plan.bypass = true
@@ -141,9 +194,19 @@ func resolveVertexPayGoPlanWithBreakerFork(auth *cliproxyauth.Auth, req *http.Re
 
 	switch requestedMode {
 	case vertexlocations.PayGoModePriorityOn429Fork:
+		if regionBound && !vertexPriorityAllowedLocationFork(primary) {
+			plan.tier = vertexlocations.PayGoTierStandardFork
+			plan.location = primary
+			plan.fallbackReason = "region_bound_resource"
+			return plan
+		}
 		if breaker != nil && breaker.IsCongested(helps.VertexPayGoBreakerKeyFork{Project: project, Model: model}, now) {
 			plan.tier = vertexlocations.PayGoTierPriorityFork
-			plan.location = vertexPriorityLocationFork(primary)
+			if regionBound {
+				plan.location = primary
+			} else {
+				plan.location = vertexPriorityLocationFork(primary)
+			}
 			plan.preEscalated = true
 		} else {
 			plan.tier = vertexlocations.PayGoTierStandardFork
@@ -151,9 +214,25 @@ func resolveVertexPayGoPlanWithBreakerFork(auth *cliproxyauth.Auth, req *http.Re
 			plan.escalateOn429 = true
 		}
 	case vertexlocations.PayGoTierPriorityFork:
+		if regionBound && !vertexPriorityAllowedLocationFork(primary) {
+			plan.tier = vertexlocations.PayGoTierStandardFork
+			plan.location = primary
+			plan.fallbackReason = "region_bound_resource"
+			return plan
+		}
 		plan.tier = vertexlocations.PayGoTierPriorityFork
-		plan.location = vertexPriorityLocationFork(primary)
+		if regionBound {
+			plan.location = primary
+		} else {
+			plan.location = vertexPriorityLocationFork(primary)
+		}
 	case vertexlocations.PayGoTierFlexFork:
+		if regionBound && !strings.EqualFold(strings.TrimSpace(primary), "global") {
+			plan.tier = vertexlocations.PayGoTierStandardFork
+			plan.location = primary
+			plan.fallbackReason = "region_bound_resource"
+			return plan
+		}
 		if bodyLen > vertexFlexMaxPayloadBytesFork {
 			plan.tier = vertexlocations.PayGoTierStandardFork
 			plan.location = primary
@@ -182,7 +261,8 @@ func applyVertexPayGoRequestFork(req *http.Request, plan vertexPayGoPlanFork, pr
 	}
 	if plan.tier == vertexlocations.PayGoTierStandardFork {
 		if plan.fallbackReason != "" {
-			if strings.EqualFold(strings.TrimSpace(req.Header.Get(vertexLLMSharedRequestTypeHeaderFork)), vertexlocations.PayGoTierFlexFork) {
+			sharedVal := strings.ToLower(strings.TrimSpace(req.Header.Get(vertexLLMSharedRequestTypeHeaderFork)))
+			if sharedVal == vertexlocations.PayGoTierFlexFork || sharedVal == vertexlocations.PayGoTierPriorityFork {
 				req.Header.Del(vertexLLMSharedRequestTypeHeaderFork)
 			}
 			if strings.EqualFold(strings.TrimSpace(req.Header.Get(vertexLLMRequestTypeHeaderFork)), vertexlocations.PayGoRequestTypeSharedFork) {
@@ -229,7 +309,13 @@ func vertexTierFilterLocationsFork(tier string, locations []string) []string {
 	}
 }
 
-func vertexPriorityEscalationLocationsFork(primary, model string, now time.Time, evidence vertexLocationEvidenceFork) []string {
+func vertexPriorityEscalationLocationsFork(primary, model string, now time.Time, evidence vertexLocationEvidenceFork, regionBound bool) []string {
+	if regionBound {
+		if vertexPriorityAllowedLocationFork(primary) {
+			return []string{strings.ToLower(strings.TrimSpace(primary))}
+		}
+		return nil
+	}
 	first := vertexPriorityLocationFork(primary)
 	order := []string{first}
 	for _, candidate := range []string{"global", "us", "eu"} {
