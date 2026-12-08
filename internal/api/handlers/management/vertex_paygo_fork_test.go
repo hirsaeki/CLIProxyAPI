@@ -102,4 +102,52 @@ func TestVertexPayGoManagementPersistenceAndRevisionFork(t *testing.T) {
 		}
 		call(restarted, http.MethodGet, query, "", http.StatusOK, mode, true)
 	}
+
+	// Modifying vertex_paygo_models changes the revision hash directly.
+	current, ok := manager.GetByID(testVertexFailoverCredentialFork)
+	if !ok {
+		t.Fatal("credential missing from manager")
+	}
+	revBefore, err := vertexFailoverRevisionFork(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withModels := current.Clone()
+	withModels.Metadata[vertexlocations.PayGoModelsKeyFork] = map[string]any{"gemini-3.1-pro-preview": vertexlocations.PayGoTierPriorityFork}
+	revAfter, err := vertexFailoverRevisionFork(withModels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revBefore == revAfter {
+		t.Fatal("revision did not change after vertex_paygo_models update")
+	}
+
+	// Modifying vertex_paygo_models on disk invalidates the in-flight PATCH with 409.
+	path := filepath.Join(dir, testVertexFailoverCredentialFork)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var onDisk map[string]any
+	if err := json.Unmarshal(raw, &onDisk); err != nil {
+		t.Fatal(err)
+	}
+	onDisk[vertexlocations.PayGoModelsKeyFork] = map[string]any{"gemini-3.1-pro-preview": vertexlocations.PayGoTierPriorityFork}
+	updatedRaw, err := json.Marshal(onDisk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, updatedRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	call(manager, http.MethodPatch, "", `{"name":"`+testVertexFailoverCredentialFork+`","paygo_mode":"flex","revision":"`+rev+`"}`, http.StatusConflict, "", false)
+
+	// Reloading the updated credential yields a fresh revision that allows PATCH again.
+	reloaded := coreauth.NewManager(store, nil, nil)
+	if err := reloaded.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	newRev := call(reloaded, http.MethodGet, query, "", http.StatusOK, vertexlocations.PayGoTierStandardFork, true)
+	call(reloaded, http.MethodPatch, "", `{"name":"`+testVertexFailoverCredentialFork+`","paygo_mode":"flex","revision":"`+rev+`"}`, http.StatusConflict, "", false)
+	call(reloaded, http.MethodPatch, "", `{"name":"`+testVertexFailoverCredentialFork+`","paygo_mode":"flex","revision":"`+newRev+`"}`, http.StatusOK, vertexlocations.PayGoTierFlexFork, true)
 }

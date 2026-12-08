@@ -76,7 +76,7 @@ func patchManagedVertexModeFork(ctx context.Context, path string, auth *cliproxy
 	if before == nil {
 		return "", invalid
 	}
-	for _, key := range []string{"service_account", "location", "project_id", "project", "access_token", "api_key", vertexlocations.ModeKeyFork, vertexlocations.PolicyKeyFork, vertexlocations.PayGoModeKeyFork} {
+	for _, key := range []string{"service_account", "location", "project_id", "project", "access_token", "api_key", vertexlocations.ModeKeyFork, vertexlocations.PolicyKeyFork, vertexlocations.PayGoModeKeyFork, vertexlocations.PayGoModelsKeyFork} {
 		onDisk, diskPresent := disk[key]
 		originalValue, originallyPresent := before[key]
 		if diskPresent != originallyPresent || !reflect.DeepEqual(onDisk, originalValue) {

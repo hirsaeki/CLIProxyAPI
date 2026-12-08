@@ -364,7 +364,7 @@ func TestVertexPayGoPriorityOn429EscalationAndCircuitBreakerFork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		plan := resolveVertexPayGoPlanWithBreakerFork(auth, req2, cliproxyexecutor.Options{}, project, model, "us-central1", action, len(mockVertexBodyFork), breaker, now.Add(5*time.Second))
+		plan := resolveVertexPayGoPlanWithBreakerFork(auth, req2, cliproxyexecutor.Options{}, project, model, "us-central1", action, []byte(mockVertexBodyFork), len(mockVertexBodyFork), breaker, now.Add(5*time.Second))
 		if plan.tier != vertexlocations.PayGoTierPriorityFork || plan.location != "us" || !plan.preEscalated {
 			t.Fatalf("congested plan = %+v, want direct priority to us", plan)
 		}
@@ -435,4 +435,102 @@ func TestVertexPayGoDowngradeLoggingAndUsageTrafficTypeFork(t *testing.T) {
 	if !strings.Contains(buf.String(), "vertex paygo priority downgraded to standard") || !strings.Contains(buf.String(), "ON_DEMAND") {
 		t.Fatalf("missing downgrade warning log: %s", buf.String())
 	}
+}
+
+func TestVertexPayGoRegionBoundResourcesNeverCrossRegionFork(t *testing.T) {
+	const (
+		project = "mock-project-cached"
+		model   = "gemini-3.1-pro-preview"
+		action  = "generateContent"
+	)
+	cachedBody := `{"cachedContent":"projects/mock-project-cached/locations/us-central1/cachedContents/c1","contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
+	fileDataBody := `{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"application/pdf","fileUri":"gs://bucket/doc.pdf"}}]}]}`
+
+	t.Run("regional-primary-cachedContent-priority_on_429-does-not-cross-region", func(t *testing.T) {
+		var visited []string
+		client := &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			visited = append(visited, strings.Split(r.URL.Path, "/")[5])
+			_ = r.Body.Close()
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(mockGeneric429Fork))}, nil
+		})}
+		exec := &GeminiVertexExecutor{
+			vertexLocations: testVertexEvidenceFork(func(m, loc string, _ time.Time) bool {
+				return m == model && slices.Contains([]string{"global", "us", "eu", "us-central1"}, loc)
+			}),
+		}
+		auth := &cliproxyauth.Auth{
+			Metadata: map[string]any{
+				vertexlocations.ModeKeyFork:      vertexlocations.ModeAutomaticFork,
+				vertexlocations.PayGoModeKeyFork: vertexlocations.PayGoModePriorityOn429Fork,
+			},
+		}
+		req, err := http.NewRequest(http.MethodPost, vertexBaseURL("us-central1")+vertexRegionPathFork(project, model, "us-central1", action), strings.NewReader(cachedBody))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, stop, err := exec.doVertexRegionRequestFork(client, req, auth, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini}, project, model, "us-central1", action, helps.UpstreamRequestLog{Body: []byte(cachedBody)})
+		if err != nil || stop || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("unexpected result: resp=%v stop=%t err=%v", resp, stop, err)
+		}
+		_ = resp.Body.Close()
+		if !slices.Equal(visited, []string{"us-central1"}) {
+			t.Fatalf("cachedContent crossed regions: visited=%v, want [us-central1]", visited)
+		}
+	})
+
+	t.Run("multiregion-primary-cachedContent-priority_on_429-stays-on-primary-only", func(t *testing.T) {
+		type attempt struct {
+			loc        string
+			sharedType string
+		}
+		var attempts []attempt
+		client := &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			attempts = append(attempts, attempt{
+				loc:        strings.Split(r.URL.Path, "/")[5],
+				sharedType: r.Header.Get(vertexLLMSharedRequestTypeHeaderFork),
+			})
+			_ = r.Body.Close()
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(mockGeneric429Fork))}, nil
+		})}
+		exec := &GeminiVertexExecutor{
+			vertexLocations: testVertexEvidenceFork(func(m, loc string, _ time.Time) bool {
+				return m == model && slices.Contains([]string{"global", "us", "eu"}, loc)
+			}),
+		}
+		auth := &cliproxyauth.Auth{
+			Metadata: map[string]any{
+				vertexlocations.ModeKeyFork:      vertexlocations.ModeAutomaticFork,
+				vertexlocations.PayGoModeKeyFork: vertexlocations.PayGoModePriorityOn429Fork,
+			},
+		}
+		req, err := http.NewRequest(http.MethodPost, vertexBaseURL("us")+vertexRegionPathFork(project, model, "us", action), strings.NewReader(cachedBody))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, stop, err := exec.doVertexRegionRequestFork(client, req, auth, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini}, project, model, "us", action, helps.UpstreamRequestLog{Body: []byte(cachedBody)})
+		if err != nil || !stop || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("unexpected result: resp=%v stop=%t err=%v", resp, stop, err)
+		}
+		_ = resp.Body.Close()
+		want := []attempt{
+			{loc: "us", sharedType: ""},
+			{loc: "us", sharedType: "priority"},
+		}
+		if !slices.Equal(attempts, want) {
+			t.Fatalf("attempts = %+v, want %+v (must not cross to global/eu)", attempts, want)
+		}
+	})
+
+	t.Run("regional-primary-fileData-and-cachedContent-block-priority-and-flex-rewrite", func(t *testing.T) {
+		for _, body := range []string{cachedBody, fileDataBody} {
+			for _, mode := range []string{vertexlocations.PayGoTierPriorityFork, vertexlocations.PayGoTierFlexFork} {
+				req, _ := http.NewRequest(http.MethodPost, vertexBaseURL("us-central1")+vertexRegionPathFork(project, model, "us-central1", action), strings.NewReader(body))
+				auth := &cliproxyauth.Auth{Metadata: map[string]any{vertexlocations.PayGoModeKeyFork: mode}}
+				plan := resolveVertexPayGoPlanWithBreakerFork(auth, req, cliproxyexecutor.Options{}, project, model, "us-central1", action, []byte(body), len(body), nil, time.Now())
+				if plan.tier != vertexlocations.PayGoTierStandardFork || plan.location != "us-central1" || plan.fallbackReason != "region_bound_resource" {
+					t.Fatalf("mode=%s plan=%+v, want standard fallback on us-central1", mode, plan)
+				}
+			}
+		}
+	})
 }
