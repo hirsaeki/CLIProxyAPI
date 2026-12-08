@@ -17,7 +17,14 @@ type VertexRegionCooldownFork struct {
 }
 
 type VertexRegionKeyFork struct {
-	Project, Model, Location string
+	Project, Model, Location, Tier string
+}
+
+func normalizeVertexRegionKeyFork(key VertexRegionKeyFork) VertexRegionKeyFork {
+	if key.Tier == "" {
+		key.Tier = "standard"
+	}
+	return key
 }
 
 type vertexRegionStateFork struct {
@@ -30,6 +37,7 @@ const maxVertexRegionCooldownsFork = 4096
 // Ready conservatively estimates the earliest permitted regional attempt.
 // Claim must still be used atomically before dispatch.
 func (c *VertexRegionCooldownFork) Ready(key VertexRegionKeyFork, now time.Time) time.Time {
+	key = normalizeVertexRegionKeyFork(key)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.ready(key, now)
@@ -57,6 +65,7 @@ func (c *VertexRegionCooldownFork) ready(key VertexRegionKeyFork, now time.Time)
 // admission is the single probe following a recorded capacity cooldown.
 // Call finish once; a zero time does not create a cooldown.
 func (c *VertexRegionCooldownFork) Claim(key VertexRegionKeyFork, now time.Time) (finish func(time.Time), until time.Time, recovering bool) {
+	key = normalizeVertexRegionKeyFork(key)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if ready := c.ready(key, now); ready.After(now) {

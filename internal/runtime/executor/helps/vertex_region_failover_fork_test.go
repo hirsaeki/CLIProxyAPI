@@ -56,6 +56,36 @@ func TestVertexRegionCooldownConcurrentFork(t *testing.T) {
 	}
 }
 
+func TestVertexRegionCooldownTierIsolationFork(t *testing.T) {
+	cooldown := &VertexRegionCooldownFork{}
+	now := time.Unix(400, 0)
+	stdDefault := VertexRegionKeyFork{Project: "project", Model: "gemini-model", Location: "global"}
+	stdExplicit := VertexRegionKeyFork{Project: "project", Model: "gemini-model", Location: "global", Tier: "standard"}
+	priorityKey := VertexRegionKeyFork{Project: "project", Model: "gemini-model", Location: "global", Tier: "priority"}
+	flexKey := VertexRegionKeyFork{Project: "project", Model: "gemini-model", Location: "global", Tier: "flex"}
+
+	finish, _, _ := cooldown.Claim(stdDefault, now)
+	if finish == nil {
+		t.Fatal("initial standard claim failed")
+	}
+	until := now.Add(10 * time.Second)
+	finish(until)
+
+	if f, got, _ := cooldown.Claim(stdExplicit, now.Add(time.Second)); f != nil || !got.Equal(until) {
+		t.Fatalf("empty tier and explicit standard tier did not share cooldown: finish=%v got=%v", f != nil, got)
+	}
+	if f, _, _ := cooldown.Claim(priorityKey, now.Add(time.Second)); f == nil {
+		t.Fatal("standard cooldown blocked priority tier on same project/model/location")
+	} else {
+		f(time.Time{})
+	}
+	if f, _, _ := cooldown.Claim(flexKey, now.Add(time.Second)); f == nil {
+		t.Fatal("standard cooldown blocked flex tier on same project/model/location")
+	} else {
+		f(time.Time{})
+	}
+}
+
 func TestVertexRegionBackoffBoundsFork(t *testing.T) {
 	for index, window := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 8 * time.Second} {
 		for range 100 {
