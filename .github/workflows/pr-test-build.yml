@@ -43,19 +43,15 @@ jobs:
           manifest_only="$(bash .github/scripts/fork-pr-manifest-only.sh "$BASE_SHA" "$HEAD_SHA")"
           echo "manifest_only=$manifest_only" >> "$GITHUB_OUTPUT"
 
-  build:
+  build-races:
     needs: changes
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # Budget both Go passes and the Solaris cross-build on cold runners.
-    timeout-minutes: 22
+    timeout-minutes: 15
     steps:
       - name: Require successful change classification
         if: needs.changes.result != 'success' || (needs.changes.outputs.manifest_only != 'true' && needs.changes.outputs.manifest_only != 'false')
         run: exit 1
-      - name: Manifest-only build check
-        if: needs.changes.outputs.manifest_only == 'true'
-        run: echo 'No source changes; the Windows amd64 check validates the WinGet manifest.'
       - name: Checkout
         if: needs.changes.outputs.manifest_only != 'true'
         uses: actions/checkout@v4
@@ -165,6 +161,25 @@ jobs:
           test ! -s "$RUNNER_TEMP/schema-gofmt.diff"
           go test -race ./internal/util ./internal/runtime/executor ./internal/runtime/executor/helps \
             -run 'FalseSchema.*Fork$|AllFalseSchema.*Fork$|ToolSearchAllFalse.*Fork$' -count=20 -timeout=5m
+
+  build-go-test:
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require successful change classification
+        if: needs.changes.result != 'success' || (needs.changes.outputs.manifest_only != 'true' && needs.changes.outputs.manifest_only != 'false')
+        run: exit 1
+      - name: Checkout
+        if: needs.changes.outputs.manifest_only != 'true'
+        uses: actions/checkout@v4
+      - name: Set up Go
+        if: needs.changes.outputs.manifest_only != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Test Go packages
         if: needs.changes.outputs.manifest_only != 'true'
         run: go test ./... -timeout=5m
@@ -187,6 +202,25 @@ jobs:
           GOARCH: amd64
           CGO_ENABLED: 0
         run: go build -o "$RUNNER_TEMP/test-output-solaris" ./cmd/server
+
+  build-refreshed-catalog:
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require successful change classification
+        if: needs.changes.result != 'success' || (needs.changes.outputs.manifest_only != 'true' && needs.changes.outputs.manifest_only != 'false')
+        run: exit 1
+      - name: Checkout
+        if: needs.changes.outputs.manifest_only != 'true'
+        uses: actions/checkout@v4
+      - name: Set up Go
+        if: needs.changes.outputs.manifest_only != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Refresh models catalog
         if: needs.changes.outputs.manifest_only != 'true'
         run: bash .github/scripts/refresh-model-catalogs.sh
@@ -196,6 +230,22 @@ jobs:
           go test ./... -timeout=5m
           go build -o test-output ./cmd/server
           rm -f test-output
+
+  build:
+    needs: [changes, build-races, build-go-test, build-refreshed-catalog]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require successful change classification
+        if: needs.changes.result != 'success' || (needs.changes.outputs.manifest_only != 'true' && needs.changes.outputs.manifest_only != 'false')
+        run: exit 1
+      - name: Manifest-only build check
+        if: needs.changes.outputs.manifest_only == 'true'
+        run: echo 'No source changes; the Windows amd64 check validates the WinGet manifest.'
+      - name: Require all build checks
+        if: needs.changes.outputs.manifest_only != 'true' && (needs.build-races.result != 'success' || needs.build-go-test.result != 'success' || needs.build-refreshed-catalog.result != 'success')
+        run: exit 1
 
   windows-plugin:
     name: build Windows plugin (${{ matrix.goarch }})
