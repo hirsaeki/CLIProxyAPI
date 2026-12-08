@@ -274,6 +274,20 @@ func TestVertexPayGoHeaderEligibilityAndDedicatedBypassFork(t *testing.T) {
 	if !plan.bypass {
 		t.Fatal("dedicated header must bypass PayGo injection")
 	}
+
+	autoReq := makeReq(map[string]string{vertexLLMRequestTypeHeaderFork: "shared"})
+	autoAuth := &cliproxyauth.Auth{Metadata: map[string]any{
+		vertexlocations.PayGoModeKeyFork:        vertexlocations.PayGoTierPriorityFork,
+		vertexlocations.PayGoRequestTypeKeyFork: vertexlocations.PayGoRequestTypeAutoFork,
+	}}
+	autoPlan := resolveVertexPayGoPlanFork(autoAuth, autoReq, cliproxyexecutor.Options{}, model, "global", action, len(mockVertexBodyFork))
+	applyVertexPayGoRequestFork(autoReq, autoPlan, project, model, "global", action)
+	if got := autoReq.Header.Get(vertexLLMRequestTypeHeaderFork); got != "" {
+		t.Fatalf("auto request_type kept stale X-Vertex-AI-LLM-Request-Type=%q, want empty", got)
+	}
+	if got := autoReq.Header.Get(vertexLLMSharedRequestTypeHeaderFork); got != "priority" {
+		t.Fatalf("auto request_type shared header = %q, want priority", got)
+	}
 }
 
 func TestVertexPayGoPriorityOn429EscalationAndCircuitBreakerFork(t *testing.T) {

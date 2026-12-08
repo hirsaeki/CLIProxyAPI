@@ -204,6 +204,8 @@ func applyVertexPayGoRequestFork(req *http.Request, plan vertexPayGoPlanFork, pr
 	req.Header.Set(vertexLLMSharedRequestTypeHeaderFork, plan.tier)
 	if plan.sendSharedRequestTypeHeader {
 		req.Header.Set(vertexLLMRequestTypeHeaderFork, vertexlocations.PayGoRequestTypeSharedFork)
+	} else {
+		req.Header.Del(vertexLLMRequestTypeHeaderFork)
 	}
 	if plan.tier == vertexlocations.PayGoTierFlexFork && plan.flexServerTimeoutSeconds > 0 && strings.TrimSpace(req.Header.Get(vertexServerTimeoutHeaderFork)) == "" {
 		req.Header.Set(vertexServerTimeoutHeaderFork, strconv.Itoa(plan.flexServerTimeoutSeconds))

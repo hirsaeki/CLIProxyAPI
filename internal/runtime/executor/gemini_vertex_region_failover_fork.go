@@ -839,6 +839,8 @@ func (p vertexRegionRouteFork) do(original *http.Client, req *http.Request, proj
 		req.Header.Set(vertexLLMSharedRequestTypeHeaderFork, vertexlocations.PayGoTierPriorityFork)
 		if p.sendSharedHeader {
 			req.Header.Set(vertexLLMRequestTypeHeaderFork, vertexlocations.PayGoRequestTypeSharedFork)
+		} else {
+			req.Header.Del(vertexLLMRequestTypeHeaderFork)
 		}
 		p.tier = vertexlocations.PayGoTierPriorityFork
 		if p.trace != nil {
