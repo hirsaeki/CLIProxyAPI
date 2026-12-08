@@ -29,7 +29,8 @@ require_line 'HEAD_SHA: ${{ github.event.pull_request.head.sha }}'
 require_line 'name: build Windows plugin (${{ matrix.goarch }})'
 require_line "runs-on: \${{ needs.changes.outputs.manifest_only == 'true' && matrix.goarch == 'arm64' && 'ubuntu-latest' || matrix.runner }}"
 require_count 3 '    needs: changes'
-require_count 3 '    if: ${{ !cancelled() }}'
+require_count 2 '    if: ${{ !cancelled() }}'
+require_count 1 "    if: \${{ !cancelled() && github.repository != 'hirsaeki/CLIProxyAPI' }}"
 require_count 3 "if: needs.changes.result != 'success' || (needs.changes.outputs.manifest_only != 'true' && needs.changes.outputs.manifest_only != 'false')"
 require_count 3 '        uses: actions/setup-go@v5'
 awk -v condition="        if: needs.changes.outputs.manifest_only != 'true'" '
