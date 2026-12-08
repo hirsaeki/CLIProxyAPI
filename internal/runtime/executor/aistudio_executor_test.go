@@ -797,13 +797,25 @@ func TestAIStudioExecutorClaudeMalformedFunctionCallCancelAfterErrorRecordsCondu
 				t.Fatalf("manager.ExecuteStream() error = %v", errStream)
 			}
 			var cancelOnce sync.Once
+			var completeErrorFrame bool
 			for chunk := range streamRes.Chunks {
-				if strings.Contains(string(chunk.Payload), "event: error") {
+				payload := string(chunk.Payload)
+				if strings.Contains(payload, "event: error") {
+					// The Gemini Claude translator appends event and data together
+					// and the executor sends that translator output as one StreamChunk.
+					// This boundary is not the client-side HTTP/SSE read boundary.
+					completeErrorFrame = strings.Contains(payload, "event: error\ndata: ") &&
+						strings.Contains(payload, "MALFORMED_FUNCTION_CALL")
 					cancelOnce.Do(func() {
 						cancel()
 						close(canceled)
 					})
 				}
+			}
+			// A single http_resp can fail during bootstrap before a caller-visible
+			// frame exists. The stream_end case must deliver the translated frame.
+			if mode == "stream_end" && !completeErrorFrame {
+				t.Error("expected the translated SSE event and error data in one StreamChunk")
 			}
 			assertMalformedFunctionCallFailedUsage(t, capture.records)
 			assertMalformedFunctionCallConductorResultUncooled(t, manager, auth.ID, "gemini-4-argon", resultHook.results)

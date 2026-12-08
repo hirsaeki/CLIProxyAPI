@@ -1,9 +1,12 @@
 package auth
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -38,6 +41,40 @@ func drainObservedStreamFailureFork(ch <-chan cliproxyexecutor.StreamChunk, reco
 			return
 		}
 	}()
+}
+
+// A translated AI Studio error frame describes the same typed 502 that follows
+// it. It is not a separately delivered incomplete response. Do not let it mask
+// that outcome, but keep any other incomplete marker in the same chunk.
+func isAIStudioObservedFailureFrameFork(payload []byte) bool {
+	var match bool
+	var event bool
+	for _, raw := range bytes.Split(payload, []byte("\n")) {
+		line := bytes.TrimSpace(raw)
+		if bytes.Equal(line, []byte("event: error")) {
+			event = true
+			continue
+		}
+		data := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
+		if len(data) == 0 || data[0] != '{' {
+			continue
+		}
+		var frame struct {
+			Type  string `json:"type"`
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(data, &frame) == nil && frame.Type == "error" &&
+			strings.Contains(frame.Error.Message, "MALFORMED_FUNCTION_CALL") {
+			match = true
+			continue
+		}
+		if _, incomplete := jsonObjectCompletionFlags(data); incomplete {
+			return false
+		}
+	}
+	return event && match
 }
 
 type observedStreamFailureFork struct {

@@ -1,0 +1,54 @@
+--- a/sdk/cliproxy/auth/conductor_stream.go
++++ b/sdk/cliproxy/auth/conductor_stream.go
+@@ -315,0 +316 @@
++	observeFork ...func(error) bool,
+@@ -324,0 +326,3 @@
++		if len(observeFork) != 0 && observeFork[0](err) {
++			return true
++		}
+@@ -440,0 +445,16 @@
++		var forwardedPayload bool
++		var sawOtherIncompleteFork bool
++		recordObservedFork := func(err error, ctxErr error) (error, bool) {
++			if !forwardedPayload || sawCompleted || sawOtherIncompleteFork || ctxErr == nil ||
++				!retainObservedStreamFailureFork(err) ||
++				!outcomeState.CompareAndSwap(streamOutcomeNone, streamOutcomeFailure) {
++				return err, false
++			}
++			active := currentAuth()
++			failure := observedStreamFailureFork{
++				auth: active, provider: provider, resultModel: resultModel, routeModel: routeModel,
++				opts: opts, accessToken: currentAccessToken(active), start: streamStart,
++				ephemeral: ephemeralResult, executionSeq: executionSeq,
++			}
++			return failure.record(context.WithoutCancel(ctx), m, err), true
++		}
+@@ -444 +464,4 @@
+-					if shouldRecordCanceledUpstreamError(provider, chunk.Err) {
++					if err, recorded := recordObservedFork(chunk.Err, ctxErr); recorded {
++						chunk.Err = err
++						failed = true
++					} else if shouldRecordCanceledUpstreamError(provider, chunk.Err) {
+@@ -450,2 +473 @@
+-					}
+-					if !isRequestScopedError(chunk.Err) {
++					} else if !isRequestScopedError(chunk.Err) {
+@@ -455,0 +478,2 @@
++			}
++			if chunk.Err != nil && !failed {
+@@ -514,0 +539 @@
++				sawOtherIncompleteFork = true
+@@ -524,0 +550,3 @@
++				if !strings.EqualFold(provider, "aistudio") || !isAIStudioObservedFailureFrameFork(chunk.Payload) {
++					sawOtherIncompleteFork = true
++				}
+@@ -532,0 +561 @@
++				forwardedPayload = true
+@@ -539,0 +569 @@
++				forwardedPayload = true
+@@ -554 +584,4 @@
+-			if m.drainCanceledStreamChunks(ctx, auth, resolveAuth, provider, resultModel, routeModel, opts, ephemeralResult, executionSeq, remaining, &outcomeState) {
++			if m.drainCanceledStreamChunks(ctx, auth, resolveAuth, provider, resultModel, routeModel, opts, ephemeralResult, executionSeq, remaining, &outcomeState, func(err error) bool {
++				_, recorded := recordObservedFork(err, ctx.Err())
++				return recorded
++			}) {

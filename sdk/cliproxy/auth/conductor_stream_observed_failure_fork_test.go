@@ -27,14 +27,15 @@ func TestClosedStreamRetainsObservedTransientFailureFork(t *testing.T) {
 	if errRegister != nil {
 		t.Fatal(errRegister)
 	}
+	failureFrame := "event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"Gemini response finished with MALFORMED_FUNCTION_CALL\"}}\n\n"
 	upstream := make(chan cliproxyexecutor.StreamChunk, 1)
 	defer close(upstream)
 	res := manager.wrapStreamResult(ctx, auth, auth.Provider, "model", "model", nil,
-		[]cliproxyexecutor.StreamChunk{{Payload: []byte("event: error\n\n")}}, upstream,
+		[]cliproxyexecutor.StreamChunk{{Payload: []byte(failureFrame)}}, upstream,
 		OAuthModelAliasResult{}, false, cliproxyexecutor.Options{}, 0)
 	select {
 	case chunk := <-res.Chunks:
-		if string(chunk.Payload) != "event: error\n\n" {
+		if string(chunk.Payload) != failureFrame {
 			t.Fatalf("translated error frame = %q", chunk.Payload)
 		}
 	case <-time.After(time.Second):
@@ -65,5 +66,16 @@ func TestClosedStreamRetainsObservedTransientFailureFork(t *testing.T) {
 	current, ok := manager.GetByID(auth.ID)
 	if !ok || current.Success != 0 || current.Failed != 1 || current.Unavailable || !current.NextRetryAfter.IsZero() {
 		t.Fatalf("confirmed failure unexpectedly changed credential availability: %+v", current)
+	}
+}
+
+func TestAIStudioObservedFailureFrameKeepsOtherIncompleteMarkersFork(t *testing.T) {
+	frame := "event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"Gemini response finished with MALFORMED_FUNCTION_CALL\"}}\n\n"
+	if !isAIStudioObservedFailureFrameFork([]byte(frame)) {
+		t.Fatal("AI Studio translated zero-output error must be recognized")
+	}
+	terminal := "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\"}}\n\n"
+	if isAIStudioObservedFailureFrameFork([]byte(frame + terminal)) {
+		t.Fatal("translated frame must not override a genuine incomplete terminal")
 	}
 }
