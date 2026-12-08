@@ -291,7 +291,7 @@ jobs:
 
   codex-refresh-macos:
     needs: changes
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.repository != 'hirsaeki/CLIProxyAPI' }}
     runs-on: ${{ needs.changes.outputs.manifest_only == 'true' && 'ubuntu-latest' || 'macos-latest' }}
     timeout-minutes: 15
     steps:
