@@ -125,18 +125,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: darwin-amd64
-            runner: macos-15-intel
-            goos: darwin
-            goarch: amd64
-            asset_arch: amd64
-            archive_format: tar.gz
-          - target: darwin-arm64
-            runner: macos-15
-            goos: darwin
-            goarch: arm64
-            asset_arch: aarch64
-            archive_format: tar.gz
           - target: windows-amd64
             runner: windows-latest
             goos: windows
