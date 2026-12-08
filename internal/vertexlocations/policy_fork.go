@@ -47,8 +47,6 @@ func CredentialPayGoModeFork(metadata map[string]any) (mode string, explicit boo
 		return PayGoTierPriorityFork, true
 	case PayGoTierFlexFork:
 		return PayGoTierFlexFork, true
-	case PayGoModePriorityOn429Fork:
-		return PayGoModePriorityOn429Fork, true
 	default:
 		return PayGoTierStandardFork, true
 	}
