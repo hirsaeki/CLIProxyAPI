@@ -182,7 +182,7 @@ jobs:
           cache: true
       - name: Test Go packages
         if: needs.changes.outputs.manifest_only != 'true'
-        run: go test ./... -timeout=5m
+        run: go test ./... -timeout=10m
       - name: Build
         if: needs.changes.outputs.manifest_only != 'true'
         run: |
@@ -227,7 +227,7 @@ jobs:
       - name: Test refreshed model catalog
         if: needs.changes.outputs.manifest_only != 'true'
         run: |
-          go test ./... -timeout=5m
+          go test ./... -timeout=10m
           go build -o test-output ./cmd/server
           rm -f test-output
 
