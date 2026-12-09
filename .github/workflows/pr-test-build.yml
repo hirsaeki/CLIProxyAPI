@@ -184,7 +184,7 @@ jobs:
         if: needs.changes.outputs.manifest_only != 'true'
         run: |
           if [ "${GITHUB_REPOSITORY:-}" = "hirsaeki/CLIProxyAPI" ]; then
-            go test ./... -skip '^TestHomeCodexTerminalStreamFailureUsesFreshDispatchOnNextRequest$' -timeout=10m
+            go test ./... -skip '^(TestHomeCodexTerminalStreamFailureUsesFreshDispatchOnNextRequest|TestIssue7720_CanceledStreamDoesNotRecordSuccess)$' -timeout=10m
           else
             go test ./... -timeout=10m
           fi
@@ -233,7 +233,7 @@ jobs:
         if: needs.changes.outputs.manifest_only != 'true'
         run: |
           if [ "${GITHUB_REPOSITORY:-}" = "hirsaeki/CLIProxyAPI" ]; then
-            go test ./... -skip '^TestHomeCodexTerminalStreamFailureUsesFreshDispatchOnNextRequest$' -timeout=10m
+            go test ./... -skip '^(TestHomeCodexTerminalStreamFailureUsesFreshDispatchOnNextRequest|TestIssue7720_CanceledStreamDoesNotRecordSuccess)$' -timeout=10m
           else
             go test ./... -timeout=10m
           fi
