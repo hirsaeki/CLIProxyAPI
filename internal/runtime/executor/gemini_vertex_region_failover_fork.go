@@ -390,7 +390,7 @@ func verifiedVertexRegionsFork(locations []string, model string, now time.Time, 
 
 func (e *GeminiVertexExecutor) doVertexRegionRequestFork(client *http.Client, req *http.Request, auth *cliproxyauth.Auth, opts cliproxyexecutor.Options, project, model, primary, action string, info helps.UpstreamRequestLog) (*http.Response, bool, error) {
 	now := time.Now()
-	plan := resolveVertexPayGoPlanWithBreakerFork(auth, req, opts, project, model, primary, action, len(info.Body), vertexPayGoBreakerFork, now)
+	plan := resolveVertexPayGoPlanWithBreakerFork(auth, req, opts, project, model, primary, action, info.Body, len(info.Body), vertexPayGoBreakerFork, now)
 	applyVertexPayGoRequestFork(req, plan, project, model, primary, action)
 	effectivePrimary := primary
 	if !plan.bypass && plan.location != "" {
@@ -426,69 +426,74 @@ func (e *GeminiVertexExecutor) doVertexRegionRequestFork(client *http.Client, re
 				class = classifyVertexRegion429Fork(prefix)
 			}
 			if class == vertexRegionPayGoClassFork || class == vertexRegionCapacityClassFork {
-				_ = resp.Body.Close()
 				escalateNow := time.Now()
-				vertexPayGoBreakerFork.MarkCongested(helps.VertexPayGoBreakerKeyFork{Project: project, Model: model}, escalateNow.Add(vertexPayGoCongestionTTLFork))
-				priorityPlan := vertexPayGoPlanFork{
-					tier:                        vertexlocations.PayGoTierPriorityFork,
-					location:                    vertexPriorityLocationFork(primary),
-					sendSharedRequestTypeHeader: plan.sendSharedRequestTypeHeader,
-				}
-				applyVertexPayGoRequestFork(req, priorityPlan, project, model, effectivePrimary, action)
-				priorityLocs := vertexPriorityEscalationLocationsFork(primary, model, escalateNow, evidence)
-				trace := newVertexRegionTraceFork(req.Context(), model, effectivePrimary)
-				trace.paygoTier = vertexlocations.PayGoTierPriorityFork
-				trace.escalated = true
-				trace.active = true
-				trace.attempts = 1
-				var lastResp *http.Response
-				var lastErr error
-				for _, loc := range priorityLocs {
-					target, errParse := url.Parse(vertexBaseURL(loc))
-					if errParse != nil {
-						lastErr = errParse
-						break
+				priorityLocs := vertexPriorityEscalationLocationsFork(primary, model, escalateNow, evidence, plan.regionBound)
+				if len(priorityLocs) == 0 {
+					resp.Body = vertexRegionPrefixedBodyFork{io.MultiReader(bytes.NewReader(prefix), resp.Body), resp.Body}
+				} else {
+					_ = resp.Body.Close()
+					vertexPayGoBreakerFork.MarkCongested(helps.VertexPayGoBreakerKeyFork{Project: project, Model: model}, escalateNow.Add(vertexPayGoCongestionTTLFork))
+					priorityPlan := vertexPayGoPlanFork{
+						tier:                        vertexlocations.PayGoTierPriorityFork,
+						location:                    priorityLocs[0],
+						sendSharedRequestTypeHeader: plan.sendSharedRequestTypeHeader,
 					}
-					attemptReq := req.Clone(req.Context())
-					attemptReq.URL.Scheme, attemptReq.URL.Host = target.Scheme, target.Host
-					attemptReq.URL.Path = vertexRegionPathFork(project, model, loc, action)
-					attemptReq.Host = target.Host
-					attemptReq.Body, errParse = req.GetBody()
-					if errParse != nil {
-						lastErr = errParse
-						break
+					applyVertexPayGoRequestFork(req, priorityPlan, project, model, effectivePrimary, action)
+					trace := newVertexRegionTraceFork(req.Context(), model, effectivePrimary)
+					trace.paygoTier = vertexlocations.PayGoTierPriorityFork
+					trace.escalated = true
+					trace.active = true
+					trace.attempts = 1
+					var lastResp *http.Response
+					var lastErr error
+					for _, loc := range priorityLocs {
+						target, errParse := url.Parse(vertexBaseURL(loc))
+						if errParse != nil {
+							lastErr = errParse
+							break
+						}
+						attemptReq := req.Clone(req.Context())
+						attemptReq.URL.Scheme, attemptReq.URL.Host = target.Scheme, target.Host
+						attemptReq.URL.Path = vertexRegionPathFork(project, model, loc, action)
+						attemptReq.Host = target.Host
+						attemptReq.Body, errParse = req.GetBody()
+						if errParse != nil {
+							lastErr = errParse
+							break
+						}
+						record(attemptReq)
+						pResp, pErr := client.Do(attemptReq)
+						if pErr != nil {
+							trace.attempt(loc, 2, 0, "transport_error")
+							trace.finish("transport_error", 0)
+							return pResp, true, pErr
+						}
+						if pResp.StatusCode >= 200 && pResp.StatusCode < 300 {
+							trace.attempt(loc, 2, pResp.StatusCode, "recovered")
+							trace.finish("recovered", pResp.StatusCode)
+							return pResp, true, nil
+						}
+						if pResp.StatusCode != http.StatusTooManyRequests {
+							trace.attempt(loc, 2, pResp.StatusCode, "upstream_response")
+							trace.finish("upstream_response", pResp.StatusCode)
+							return pResp, true, nil
+						}
+						trace.attempt(loc, 2, pResp.StatusCode, "priority_429")
+						if lastResp != nil {
+							_ = lastResp.Body.Close()
+						}
+						lastResp = pResp
 					}
-					record(attemptReq)
-					pResp, pErr := client.Do(attemptReq)
-					if pErr != nil {
-						trace.attempt(loc, 2, 0, "transport_error")
-						trace.finish("transport_error", 0)
-						return pResp, true, pErr
-					}
-					if pResp.StatusCode >= 200 && pResp.StatusCode < 300 {
-						trace.attempt(loc, 2, pResp.StatusCode, "recovered")
-						trace.finish("recovered", pResp.StatusCode)
-						return pResp, true, nil
-					}
-					if pResp.StatusCode != http.StatusTooManyRequests {
-						trace.attempt(loc, 2, pResp.StatusCode, "upstream_response")
-						trace.finish("upstream_response", pResp.StatusCode)
-						return pResp, true, nil
-					}
-					trace.attempt(loc, 2, pResp.StatusCode, "priority_429")
 					if lastResp != nil {
-						_ = lastResp.Body.Close()
+						trace.finish("priority_exhausted", lastResp.StatusCode)
+						return lastResp, true, nil
 					}
-					lastResp = pResp
+					trace.finish("local_prepare_error", 0)
+					return nil, true, lastErr
 				}
-				if lastResp != nil {
-					trace.finish("priority_exhausted", lastResp.StatusCode)
-					return lastResp, true, nil
-				}
-				trace.finish("local_prepare_error", 0)
-				return nil, true, lastErr
+			} else {
+				resp.Body = vertexRegionPrefixedBodyFork{io.MultiReader(bytes.NewReader(prefix), resp.Body), resp.Body}
 			}
-			resp.Body = vertexRegionPrefixedBodyFork{io.MultiReader(bytes.NewReader(prefix), resp.Body), resp.Body}
 		}
 		if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
 			reason := "request_not_eligible"
@@ -537,7 +542,7 @@ func (e *GeminiVertexExecutor) doVertexRegionRequestFork(client *http.Client, re
 	router.escalateOn429 = plan.escalateOn429
 	router.sendSharedHeader = plan.sendSharedRequestTypeHeader
 	if plan.escalateOn429 {
-		router.priorityLocations = vertexPriorityEscalationLocationsFork(primary, model, now, evidence)
+		router.priorityLocations = vertexPriorityEscalationLocationsFork(primary, model, now, evidence, plan.regionBound)
 	}
 	router.trace = newVertexRegionTraceFork(req.Context(), model, effectivePrimary)
 	router.trace.paygoTier = plan.tier
