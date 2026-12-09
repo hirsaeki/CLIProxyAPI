@@ -445,6 +445,8 @@ func TestVertexPayGoRegionBoundResourcesNeverCrossRegionFork(t *testing.T) {
 	)
 	cachedBody := `{"cachedContent":"projects/mock-project-cached/locations/us-central1/cachedContents/c1","contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
 	fileDataBody := `{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"application/pdf","fileUri":"gs://bucket/doc.pdf"}}]}]}`
+	functionResponseFileDataBody := `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"fetch_doc","response":{"ok":true},"parts":[{"fileData":{"mimeType":"application/pdf","fileUri":"gs://bucket/doc.pdf"}}]}}]}]}`
+	functionResponseSnakeFileDataBody := `{"contents":[{"role":"user","parts":[{"function_response":{"name":"fetch_doc","response":{"ok":true},"parts":[{"file_data":{"mime_type":"application/pdf","file_uri":"gs://bucket/doc.pdf"}}]}}]}]}`
 
 	t.Run("regional-primary-cachedContent-priority_on_429-does-not-cross-region", func(t *testing.T) {
 		var visited []string
@@ -522,7 +524,7 @@ func TestVertexPayGoRegionBoundResourcesNeverCrossRegionFork(t *testing.T) {
 	})
 
 	t.Run("regional-primary-fileData-and-cachedContent-block-priority-and-flex-rewrite", func(t *testing.T) {
-		for _, body := range []string{cachedBody, fileDataBody} {
+		for _, body := range []string{cachedBody, fileDataBody, functionResponseFileDataBody, functionResponseSnakeFileDataBody} {
 			for _, mode := range []string{vertexlocations.PayGoTierPriorityFork, vertexlocations.PayGoTierFlexFork} {
 				req, _ := http.NewRequest(http.MethodPost, vertexBaseURL("us-central1")+vertexRegionPathFork(project, model, "us-central1", action), strings.NewReader(body))
 				auth := &cliproxyauth.Auth{Metadata: map[string]any{vertexlocations.PayGoModeKeyFork: mode}}

@@ -64,6 +64,22 @@ func vertexPayloadHasRegionBoundResourcesFork(body []byte) bool {
 				found = true
 				return false
 			}
+			for _, responseKey := range []string{"functionResponse", "function_response"} {
+				nestedParts := part.Get(responseKey + ".parts")
+				if !nestedParts.IsArray() {
+					continue
+				}
+				nestedParts.ForEach(func(_, nested ojson.Result) bool {
+					if nested.Get("fileData").Exists() || nested.Get("file_data").Exists() {
+						found = true
+						return false
+					}
+					return true
+				})
+				if found {
+					return false
+				}
+			}
 			return true
 		})
 		return found
