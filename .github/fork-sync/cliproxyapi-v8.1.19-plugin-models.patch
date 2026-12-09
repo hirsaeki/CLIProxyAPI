@@ -1,0 +1,36 @@
+--- a/sdk/cliproxy/service_executors.go
++++ b/sdk/cliproxy/service_executors.go
+@@ -392 +392 @@
+-		s.registerExecutor(executor.NewGeminiVertexExecutor(cfg))
++		s.registerExecutor(executor.NewGeminiVertexExecutorWithLocationsFork(cfg, &s.vertexLocations))
+@@ -670,2 +670,2 @@
+-func (s *Service) tryRegisterPluginModelsForAuth(ctx context.Context, a *coreauth.Auth, provider, authKind string, excluded []string) bool {
+-	handled, _ := s.tryRegisterPluginModelsForAuthWithConfig(ctx, s.currentConfig(), a, provider, authKind, excluded)
++func (s *Service) tryRegisterPluginModelsForAuth(ctx context.Context, a *coreauth.Auth, provider, authKind string, excluded []string, candidates []*ModelInfo) bool {
++	handled, _ := s.tryRegisterPluginModelsForAuthWithConfig(ctx, s.currentConfig(), a, provider, authKind, excluded, candidates)
+@@ -675,2 +675,2 @@
+-func (s *Service) tryRegisterPluginModelsForAuthWithConfig(ctx context.Context, cfg *config.Config, a *coreauth.Auth, provider, authKind string, excluded []string) (bool, bool) {
+-	return s.tryRegisterPluginModelsForAuthWithConfigFenced(ctx, cfg, a, newModelRegistrationFence(a, cfg), provider, authKind, excluded)
++func (s *Service) tryRegisterPluginModelsForAuthWithConfig(ctx context.Context, cfg *config.Config, a *coreauth.Auth, provider, authKind string, excluded []string, candidates []*ModelInfo) (bool, bool) {
++	return s.tryRegisterPluginModelsForAuthWithConfigFenced(ctx, cfg, a, newModelRegistrationFence(a, cfg), provider, authKind, excluded, candidates)
+@@ -686 +686 @@
+-func (s *Service) tryRegisterPluginModelsForAuthWithConfigFenced(ctx context.Context, cfg *config.Config, a *coreauth.Auth, fence modelRegistrationFence, provider, authKind string, excluded []string) (bool, bool) {
++func (s *Service) tryRegisterPluginModelsForAuthWithConfigFenced(ctx context.Context, cfg *config.Config, a *coreauth.Auth, fence modelRegistrationFence, provider, authKind string, excluded []string, candidates []*ModelInfo) (bool, bool) {
+@@ -693 +693 @@
+-	result := s.pluginHost.ModelsForAuth(ctx, a)
++	result := resolvePluginModelsForAuth(s.pluginHost, ctx, a, candidates)
+@@ -782 +782,2 @@
+-	var candidates []*ModelInfo
++	models = s.applyOAuthModelAvailability(providerKey, activeAuth.ID, activeAuthKind, models)
++	var publishedCandidates []*ModelInfo
+@@ -784 +785 @@
+-		candidates = normalizeModelsForRegistration(models)
++		publishedCandidates = normalizeModelsForRegistration(models)
+@@ -804 +805 @@
+-		return true, s.registerResolvedModelsWithCandidatesForAuthFenced(activeAuth, publicationFence, providerKey, applyModelPrefixes(models, activeAuth.Prefix, cfg != nil && cfg.ForceModelPrefix), candidates)
++		return true, s.registerResolvedModelsWithCandidatesForAuthFenced(activeAuth, publicationFence, providerKey, applyModelPrefixes(models, activeAuth.Prefix, cfg != nil && cfg.ForceModelPrefix), publishedCandidates)
+@@ -806,2 +807,2 @@
+-	if len(candidates) > 0 {
+-		return true, s.registerResolvedModelsWithCandidatesForAuthFenced(activeAuth, publicationFence, providerKey, nil, candidates)
++	if len(publishedCandidates) > 0 {
++		return true, s.registerResolvedModelsWithCandidatesForAuthFenced(activeAuth, publicationFence, providerKey, nil, publishedCandidates)
