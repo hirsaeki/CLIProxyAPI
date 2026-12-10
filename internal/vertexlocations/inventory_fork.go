@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -18,6 +19,8 @@ const (
 	freshnessFork       = 6 * time.Hour
 	fetchTimeoutFork    = 15 * time.Second
 	maxDocumentFork     = 4 << 20
+	maxRedirectsFork    = 5
+	officialHostFork    = "docs.cloud.google.com"
 )
 
 type fetchFork func(context.Context) ([]byte, error)
@@ -76,7 +79,7 @@ func (i *Inventory) Start(ctx context.Context, proxyURL func() string, report fu
 			// The proxy URL may contain credentials.
 			return nil, fmt.Errorf("invalid Vertex inventory HTTP proxy")
 		}
-		client := &http.Client{CheckRedirect: refuseRedirectFork}
+		client := &http.Client{CheckRedirect: allowOfficialRedirectFork}
 		if transport != nil {
 			client.Transport = transport
 			defer transport.CloseIdleConnections()
@@ -152,8 +155,23 @@ func (i *Inventory) refresh(ctx context.Context, fetch fetchFork, now func() tim
 	report(status)
 }
 
-func refuseRedirectFork(*http.Request, []*http.Request) error {
-	return http.ErrUseLastResponse
+func allowOfficialRedirectFork(req *http.Request, via []*http.Request) error {
+	if req == nil || req.URL == nil || len(via) > maxRedirectsFork {
+		return http.ErrUseLastResponse
+	}
+	if req.Method != http.MethodGet {
+		return http.ErrUseLastResponse
+	}
+	if !strings.EqualFold(req.URL.Scheme, "https") || req.URL.User != nil {
+		return http.ErrUseLastResponse
+	}
+	if !strings.EqualFold(req.URL.Hostname(), officialHostFork) {
+		return http.ErrUseLastResponse
+	}
+	if port := req.URL.Port(); port != "" && port != "443" {
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
 
 func fetchOfficialFork(ctx context.Context, client *http.Client) ([]byte, error) {

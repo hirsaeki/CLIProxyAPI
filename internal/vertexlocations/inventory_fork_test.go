@@ -219,11 +219,106 @@ func TestFetchOfficialCompletePublicOnlyFork(t *testing.T) {
 					t.Fatalf("unexpected public inventory fetch %v", r.URL)
 				}
 				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"text/html; charset=utf-8"}, "Location": []string{"https://example.invalid/"}}, Body: io.NopCloser(strings.NewReader("document"))}, nil
-			}), CheckRedirect: refuseRedirectFork}
+			}), CheckRedirect: allowOfficialRedirectFork}
 			got, err := fetchOfficialFork(context.Background(), client)
 			if calls != 1 || (status == http.StatusOK && (string(got) != "document" || err != nil)) || (status != http.StatusOK && err == nil) {
 				t.Fatalf("status=%d calls=%d result=%q err=%v", status, calls, got, err)
 			}
 		})
 	}
+}
+
+func TestFetchOfficialRedirectPolicyFork(t *testing.T) {
+	if OfficialURL != "https://"+officialHostFork+"/gemini/platform/resources/locations" {
+		t.Fatalf("unexpected OfficialURL: %q", OfficialURL)
+	}
+
+	allowed := []struct {
+		name     string
+		status   int
+		location string
+	}{
+		{"same-host-https-301", http.StatusMovedPermanently, OfficialURL + "?hl=en"},
+		{"relative-path-308", http.StatusPermanentRedirect, "/gemini/platform/resources/locations?hl=en"},
+		{"explicit-443-case-insensitive-302", http.StatusFound, "https://" + strings.ToUpper(officialHostFork) + ":443/gemini/platform/resources/locations"},
+	}
+	for _, tc := range allowed {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			var calls int
+			client := &http.Client{
+				Transport: fakeTransportFork(func(r *http.Request) (*http.Response, error) {
+					calls++
+					if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" ||
+						r.Header.Get("Cookie") != "" || r.Header.Get("Cache-Control") != "no-cache" {
+						t.Fatalf("unexpected redirect request headers/method: %v %v", r.Method, r.Header)
+					}
+					if calls == 1 {
+						return &http.Response{
+							StatusCode: tc.status,
+							Header:     http.Header{"Location": []string{tc.location}},
+							Body:       io.NopCloser(strings.NewReader("")),
+						}, nil
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+						Body:       io.NopCloser(strings.NewReader("redirected-document")),
+					}, nil
+				}),
+				CheckRedirect: allowOfficialRedirectFork,
+			}
+			got, err := fetchOfficialFork(context.Background(), client)
+			if err != nil || calls != 2 || string(got) != "redirected-document" {
+				t.Fatalf("calls=%d got=%q err=%v", calls, got, err)
+			}
+		})
+	}
+
+	refused := []struct {
+		name     string
+		location string
+	}{
+		{"other-host-https", "https://example.invalid/gemini/platform/resources/locations"},
+		{"lookalike-host", "https://" + officialHostFork + ".evil.invalid/locations"},
+		{"http-downgrade", "http://" + officialHostFork + "/gemini/platform/resources/locations"},
+		{"non-default-port", "https://" + officialHostFork + ":8443/gemini/platform/resources/locations"},
+		{"userinfo-in-url", "https://user@" + officialHostFork + "/gemini/platform/resources/locations"},
+	}
+	for _, tc := range refused {
+		t.Run("refuse/"+tc.name, func(t *testing.T) {
+			var calls int
+			client := &http.Client{
+				Transport: fakeTransportFork(func(r *http.Request) (*http.Response, error) {
+					calls++
+					return &http.Response{
+						StatusCode: http.StatusMovedPermanently,
+						Header:     http.Header{"Location": []string{tc.location}},
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}),
+				CheckRedirect: allowOfficialRedirectFork,
+			}
+			if _, err := fetchOfficialFork(context.Background(), client); err == nil || calls != 1 {
+				t.Fatalf("expected redirect refusal: calls=%d err=%v", calls, err)
+			}
+		})
+	}
+
+	t.Run("refuse/redirect-loop-exceeds-limit", func(t *testing.T) {
+		var calls int
+		client := &http.Client{
+			Transport: fakeTransportFork(func(r *http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{
+					StatusCode: http.StatusMovedPermanently,
+					Header:     http.Header{"Location": []string{fmt.Sprintf("%s?hop=%d", OfficialURL, calls)}},
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}),
+			CheckRedirect: allowOfficialRedirectFork,
+		}
+		if _, err := fetchOfficialFork(context.Background(), client); err == nil || calls != maxRedirectsFork+1 {
+			t.Fatalf("expected redirect limit failure: calls=%d want=%d err=%v", calls, maxRedirectsFork+1, err)
+		}
+	})
 }
