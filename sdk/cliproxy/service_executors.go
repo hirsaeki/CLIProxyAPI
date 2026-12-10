@@ -673,7 +673,7 @@ func (s *Service) tryRegisterPluginModelsForAuth(ctx context.Context, a *coreaut
 }
 
 func (s *Service) tryRegisterPluginModelsForAuthWithConfig(ctx context.Context, cfg *config.Config, a *coreauth.Auth, provider, authKind string, excluded []string, candidates []*ModelInfo) (bool, bool) {
-	return s.tryRegisterPluginModelsForAuthWithConfigFenced(ctx, cfg, a, newModelRegistrationFence(a, cfg), provider, authKind, excluded, candidates)
+	return s.tryRegisterPluginModelsWithCandidatesFork(ctx, cfg, a, newModelRegistrationFence(a, cfg), provider, authKind, excluded, candidates)
 }
 
 // tryRegisterPluginModelsForAuthWithConfigFenced returns whether a plugin
@@ -683,7 +683,11 @@ func (s *Service) tryRegisterPluginModelsForAuthWithConfig(ctx context.Context, 
 // never by itself proves models were published. A handled-but-rejected
 // result means the computation was superseded and the latest auth must be
 // reconciled by the completion pass (issue #6718).
-func (s *Service) tryRegisterPluginModelsForAuthWithConfigFenced(ctx context.Context, cfg *config.Config, a *coreauth.Auth, fence modelRegistrationFence, provider, authKind string, excluded []string, candidates []*ModelInfo) (bool, bool) {
+func (s *Service) tryRegisterPluginModelsForAuthWithConfigFenced(ctx context.Context, cfg *config.Config, a *coreauth.Auth, fence modelRegistrationFence, provider, authKind string, excluded []string) (bool, bool) {
+	return s.tryRegisterPluginModelsBeforeNativeCandidatesFork(ctx, cfg, a, fence, provider, authKind, excluded)
+}
+
+func (s *Service) tryRegisterPluginModelsWithCandidatesFork(ctx context.Context, cfg *config.Config, a *coreauth.Auth, fence modelRegistrationFence, provider, authKind string, excluded []string, candidates []*ModelInfo) (bool, bool) {
 	if s == nil || s.pluginHost == nil || a == nil {
 		return false, true
 	}

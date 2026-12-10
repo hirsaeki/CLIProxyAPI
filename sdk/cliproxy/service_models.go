@@ -84,10 +84,8 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 			excluded = strings.Split(val, ",")
 		}
 	}
-	if !providerHasNativeModelCandidates(provider) {
-		if handled, published := s.tryRegisterPluginModelsForAuthWithConfigFenced(ctx, cfg, a, fence, provider, authKind, excluded, nil); handled {
-			return published
-		}
+	if handled, published := s.tryRegisterPluginModelsForAuthWithConfigFenced(ctx, cfg, a, fence, provider, authKind, excluded); handled {
+		return published
 	}
 	if ctx.Err() != nil {
 		return true
@@ -349,7 +347,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 	models = s.applyOAuthModelAvailability(provider, a.ID, authKind, models)
 	models = applyExcludedModels(models, excluded)
 	if providerHasNativeModelCandidates(provider) {
-		if handled, published := s.tryRegisterPluginModelsForAuthWithConfigFenced(ctx, cfg, a, fence, provider, authKind, excluded, models); handled {
+		if handled, published := s.tryRegisterPluginModelsWithCandidatesFork(ctx, cfg, a, fence, provider, authKind, excluded, models); handled {
 			return published
 		}
 	}
