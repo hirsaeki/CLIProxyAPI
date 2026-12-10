@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/vertexlocations"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	log "github.com/sirupsen/logrus"
 	logtest "github.com/sirupsen/logrus/hooks/test"
 )
@@ -132,9 +134,9 @@ func TestVertexRegionRoutingLogsFork(t *testing.T) {
 			if tc.outcome == "local_prepare_error" {
 				wantTerminalStatus = 0
 			}
-			if terminal.Level > log.InfoLevel || terminal.Message != "vertex regional routing finished" ||
+			if terminal.Level > log.InfoLevel || !strings.HasPrefix(terminal.Message, "vertex regional routing finished") ||
 				terminal.Data["reason"] != tc.outcome || terminal.Data["attempts"] != sent ||
-				terminal.Data["status"] != wantTerminalStatus || lastAttempt.Message != "vertex regional HTTP attempt" ||
+				terminal.Data["status"] != wantTerminalStatus || !strings.HasPrefix(lastAttempt.Message, "vertex regional HTTP attempt") ||
 				lastAttempt.Data["phase"] != tc.wantPhase || lastAttempt.Data["attempt"] != sent {
 				t.Fatalf("unexpected attempt/terminal: %v / %v", lastAttempt, terminal)
 			}
@@ -270,4 +272,136 @@ type vertex503CountingBodyFork struct {
 func (b *vertex503CountingBodyFork) Close() error {
 	b.closed++
 	return nil
+}
+
+func TestVertexRegionLogFormatterVisibilityFork(t *testing.T) {
+	var buf bytes.Buffer
+	logger := log.New()
+	logger.SetOutput(&buf)
+	logger.SetFormatter(&logging.LogFormatter{})
+
+	trace := &vertexRegionTraceFork{
+		logger:    logger.WithField("primary_region", "global").WithField("model", "gemini-4-carbon"),
+		primary:   "global",
+		paygoTier: vertexlocations.PayGoTierPriorityFork,
+		escalated: true,
+	}
+	trace.skip("us-east1", 1, "shared_cooldown")
+	trace.attempt("global", 1, 429, "generic_paygo_429")
+	trace.attempt("us", 2, 200, "recovered")
+	trace.finish("recovered", 200)
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 formatted log lines, got %d:\n%s", len(lines), buf.String())
+	}
+	for _, want := range []string{
+		"vertex regional candidate skipped",
+		"primary_region=global",
+		"region=us-east1",
+		"phase=1",
+		"model=gemini-4-carbon",
+		`reason="shared_cooldown"`,
+	} {
+		if !strings.Contains(lines[0], want) {
+			t.Fatalf("skip line missing %q: %s", want, lines[0])
+		}
+	}
+	for _, want := range []string{
+		"vertex regional HTTP attempt",
+		"primary_region=global",
+		"region=global",
+		"phase=1",
+		"attempt=1",
+		"status=429",
+		"result=generic_paygo_429",
+		"paygo_tier=priority",
+		"escalated=true",
+		"model=gemini-4-carbon",
+	} {
+		if !strings.Contains(lines[1], want) {
+			t.Fatalf("first attempt line missing %q: %s", want, lines[1])
+		}
+	}
+	for _, want := range []string{
+		"vertex regional HTTP attempt",
+		"primary_region=global",
+		"region=us",
+		"phase=2",
+		"attempt=2",
+		"status=200",
+		"result=recovered",
+		"paygo_tier=priority",
+		"escalated=true",
+	} {
+		if !strings.Contains(lines[2], want) {
+			t.Fatalf("second attempt line missing %q: %s", want, lines[2])
+		}
+	}
+	for _, want := range []string{
+		"vertex regional routing finished",
+		"primary_region=global",
+		"attempts=2",
+		"status=200",
+		"last_region=us",
+		"paygo_tier=priority",
+		"escalated=true",
+		"model=gemini-4-carbon",
+		`reason="recovered"`,
+	} {
+		if !strings.Contains(lines[3], want) {
+			t.Fatalf("finish line missing %q: %s", want, lines[3])
+		}
+	}
+
+	t.Run("sanitizes-unrecognized-region", func(t *testing.T) {
+		var sanitizeBuf bytes.Buffer
+		sanitizeLogger := log.New()
+		sanitizeLogger.SetOutput(&sanitizeBuf)
+		sanitizeLogger.SetFormatter(&logging.LogFormatter{})
+		badTrace := &vertexRegionTraceFork{
+			logger:  sanitizeLogger.WithField("primary_region", "unrecognized"),
+			primary: "private/secret-primary",
+		}
+		badTrace.attempt("private/secret-region", 1, 429, "generic_paygo_429")
+		badTrace.finish("paygo_retry_exhausted", 429)
+		out := sanitizeBuf.String()
+		if strings.Contains(out, "secret-primary") || strings.Contains(out, "secret-region") {
+			t.Fatalf("unsanitized region leaked into formatted log: %s", out)
+		}
+		if !strings.Contains(out, "primary_region=unrecognized") || !strings.Contains(out, "region=unrecognized") || !strings.Contains(out, "last_region=unrecognized") {
+			t.Fatalf("expected unrecognized placeholders in formatted log: %s", out)
+		}
+	})
+
+	t.Run("paygo-downgrade-warning", func(t *testing.T) {
+		std := log.StandardLogger()
+		prevOut := std.Out
+		prevFmt := std.Formatter
+		var warnBuf bytes.Buffer
+		std.SetOutput(&warnBuf)
+		std.SetFormatter(&logging.LogFormatter{})
+		t.Cleanup(func() {
+			std.SetOutput(prevOut)
+			std.SetFormatter(prevFmt)
+		})
+
+		req, err := http.NewRequest(http.MethodPost, vertexBaseURL("global")+"/v1/test", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(vertexLLMSharedRequestTypeHeaderFork, vertexlocations.PayGoTierPriorityFork)
+		observeVertexPayGoUsageFork(context.Background(), req, "gemini-4-carbon", usage.Detail{UpstreamServiceTier: "ON_DEMAND"})
+		out := warnBuf.String()
+		for _, want := range []string{
+			"vertex paygo priority downgraded to standard",
+			"requested_tier=priority",
+			"actual_traffic_type=ON_DEMAND",
+			"model=gemini-4-carbon",
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("downgrade warning missing %q: %s", want, out)
+			}
+		}
+	})
 }

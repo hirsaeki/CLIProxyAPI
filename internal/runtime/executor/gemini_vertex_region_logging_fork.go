@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -30,20 +31,25 @@ func newVertexRegionTraceFork(ctx context.Context, model, primary string) *verte
 	return &vertexRegionTraceFork{ctx: ctx, model: model, primary: primary}
 }
 
+func sanitizeVertexRegionLogLocationFork(location string) string {
+	if !vertexRegionLocationCodeFork(location) {
+		return "unrecognized"
+	}
+	return location
+}
+
 func (t *vertexRegionTraceFork) entry() *log.Entry {
 	if t.logger != nil {
 		return t.logger
 	}
 	// Do not print an arbitrary client-supplied model alias or location.
-	model, primary := t.model, t.primary
+	model := t.model
 	if len(model) > 128 || !strings.HasPrefix(model, "gemini-") || strings.IndexFunc(model, func(c rune) bool {
 		return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.')
 	}) >= 0 {
 		model = "unrecognized"
 	}
-	if !vertexRegionLocationCodeFork(primary) {
-		primary = "unrecognized"
-	}
+	primary := sanitizeVertexRegionLogLocationFork(t.primary)
 	t.logger = log.WithField("primary_region", primary)
 	if model != "unrecognized" {
 		t.logger = t.logger.WithField("model", model)
@@ -58,6 +64,17 @@ func (t *vertexRegionTraceFork) entry() *log.Entry {
 	return t.logger
 }
 
+func (t *vertexRegionTraceFork) paygoSuffix() string {
+	var b strings.Builder
+	if t.paygoTier != "" && (t.paygoTier != vertexlocations.PayGoTierStandardFork || t.escalated) {
+		fmt.Fprintf(&b, " paygo_tier=%s", t.paygoTier)
+	}
+	if t.escalated {
+		b.WriteString(" escalated=true")
+	}
+	return b.String()
+}
+
 func (t *vertexRegionTraceFork) attempt(region string, phase, status int, result string) {
 	if t == nil {
 		return
@@ -68,9 +85,20 @@ func (t *vertexRegionTraceFork) attempt(region string, phase, status int, result
 		return
 	}
 	t.active = true
-	t.entry().WithFields(log.Fields{
-		"region": region, "phase": phase, "attempt": t.attempts, "status": status, "result": result,
-	}).Info("vertex regional HTTP attempt")
+	primary := sanitizeVertexRegionLogLocationFork(t.primary)
+	safeRegion := sanitizeVertexRegionLogLocationFork(region)
+	fields := log.Fields{
+		"region": safeRegion, "phase": phase, "attempt": t.attempts, "status": status, "result": result,
+	}
+	if t.paygoTier != "" && (t.paygoTier != vertexlocations.PayGoTierStandardFork || t.escalated) {
+		fields["paygo_tier"] = t.paygoTier
+	}
+	if t.escalated {
+		fields["escalated"] = true
+	}
+	msg := fmt.Sprintf("vertex regional HTTP attempt primary_region=%s region=%s phase=%d attempt=%d status=%d result=%s%s",
+		primary, safeRegion, phase, t.attempts, status, result, t.paygoSuffix())
+	t.entry().WithFields(fields).Info(msg)
 }
 
 func (t *vertexRegionTraceFork) skip(region string, phase int, reason string) {
@@ -78,9 +106,13 @@ func (t *vertexRegionTraceFork) skip(region string, phase int, reason string) {
 		return
 	}
 	t.active = true
+	primary := sanitizeVertexRegionLogLocationFork(t.primary)
+	safeRegion := sanitizeVertexRegionLogLocationFork(region)
+	msg := fmt.Sprintf("vertex regional candidate skipped primary_region=%s region=%s phase=%d",
+		primary, safeRegion, phase)
 	t.entry().WithFields(log.Fields{
-		"region": region, "phase": phase, "reason": reason,
-	}).Info("vertex regional candidate skipped")
+		"region": safeRegion, "phase": phase, "reason": reason,
+	}).Info(msg)
 }
 
 func (t *vertexRegionTraceFork) finish(reason string, status int) {
@@ -97,13 +129,20 @@ func (t *vertexRegionTraceFork) finish(reason string, status int) {
 		fields["escalated"] = true
 	}
 	entry := t.entry().WithFields(fields)
+	var b strings.Builder
+	fmt.Fprintf(&b, "vertex regional routing finished primary_region=%s attempts=%d status=%d",
+		sanitizeVertexRegionLogLocationFork(t.primary), t.attempts, status)
 	if t.lastRegion != "" {
-		entry = entry.WithField("last_region", t.lastRegion)
+		safeLast := sanitizeVertexRegionLogLocationFork(t.lastRegion)
+		entry = entry.WithField("last_region", safeLast)
+		fmt.Fprintf(&b, " last_region=%s", safeLast)
 	}
+	b.WriteString(t.paygoSuffix())
+	msg := b.String()
 	if status >= 200 && status < 300 {
-		entry.Info("vertex regional routing finished")
+		entry.Info(msg)
 	} else {
-		entry.Warn("vertex regional routing finished")
+		entry.Warn(msg)
 	}
 }
 
@@ -139,5 +178,5 @@ func observeVertexPayGoUsageFork(ctx context.Context, req *http.Request, model s
 			fields["request_id"] = raw
 		}
 	}
-	log.WithFields(fields).Warn("vertex paygo priority downgraded to standard")
+	log.WithFields(fields).Warnf("vertex paygo priority downgraded to standard requested_tier=%s actual_traffic_type=%s", requestedTier, actual)
 }
