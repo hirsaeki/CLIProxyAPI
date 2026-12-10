@@ -11,7 +11,7 @@ import (
 const (
 	// OfficialURL is the public locations matrix consumed by both the native
 	// routing inventory and the optional region model-discovery plugin.
-	OfficialURL         = "https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations"
+	OfficialURL         = "https://docs.cloud.google.com/gemini/platform/resources/locations"
 	googleSectionFork   = "Google model endpoint locations"
 	partnerSectionFork  = "Google Cloud partner model endpoint locations"
 	middleEastGroupFork = 6 // Index in regionGroupsFork.
