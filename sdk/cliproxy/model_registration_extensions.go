@@ -31,7 +31,7 @@ func (s *Service) tryRegisterPluginModelsForAntigravityHints(ctx context.Context
 	models = applyAntigravityFetchedModelCapabilities(models, hints)
 	models = s.applyOAuthModelAvailability("antigravity", auth.ID, authKind, models)
 	models = applyExcludedModels(models, excluded)
-	return s.tryRegisterPluginModelsForAuthWithConfigFenced(ctx, cfg, auth, fence, "antigravity", authKind, excluded, models)
+	return s.tryRegisterPluginModelsWithCandidatesFork(ctx, cfg, auth, fence, "antigravity", authKind, excluded, models)
 }
 
 func providerHasNativeModelCandidates(provider string) bool {
@@ -49,4 +49,13 @@ func providerHasNativeModelCandidates(provider string) bool {
 	default:
 		return false
 	}
+}
+
+// The early, upstream-shaped registration hook handles only providers that
+// don't publish a native candidate catalog later in the registration flow.
+func (s *Service) tryRegisterPluginModelsBeforeNativeCandidatesFork(ctx context.Context, cfg *config.Config, auth *coreauth.Auth, fence modelRegistrationFence, provider, authKind string, excluded []string) (bool, bool) {
+	if providerHasNativeModelCandidates(provider) {
+		return false, true
+	}
+	return s.tryRegisterPluginModelsWithCandidatesFork(ctx, cfg, auth, fence, provider, authKind, excluded, nil)
 }
