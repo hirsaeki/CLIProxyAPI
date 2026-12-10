@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
 
 PackageIdentifier: hirsaeki.CLIProxyAPI
-PackageVersion: 8.1.19.1
+PackageVersion: 8.1.19.2
 InstallerType: zip
 NestedInstallerType: portable
 UpgradeBehavior: install
@@ -10,13 +10,13 @@ Installers:
   NestedInstallerFiles:
   - RelativeFilePath: cli-proxy-api.exe
     PortableCommandAlias: cli-proxy-api
-  InstallerUrl: https://github.com/hirsaeki/CLIProxyAPI/releases/download/v8.1.19.1/CLIProxyAPI_8.1.19.1_windows_amd64.zip
-  InstallerSha256: "387564CE1318DF3CD3350376FA812E47DD62166A4435F9AFB669524EBB13E758"
+  InstallerUrl: https://github.com/hirsaeki/CLIProxyAPI/releases/download/v8.1.19.2/CLIProxyAPI_8.1.19.2_windows_amd64.zip
+  InstallerSha256: "1C4809529CDF8835376210057A666883D600204B608F825D7407DC785E02723C"
 - Architecture: arm64
   NestedInstallerFiles:
   - RelativeFilePath: cli-proxy-api.exe
     PortableCommandAlias: cli-proxy-api
-  InstallerUrl: https://github.com/hirsaeki/CLIProxyAPI/releases/download/v8.1.19.1/CLIProxyAPI_8.1.19.1_windows_aarch64.zip
-  InstallerSha256: "3ACADDCC63D3486A6968D99A63D339EBDFCA89B508F050DC7E95F90725C9CB28"
+  InstallerUrl: https://github.com/hirsaeki/CLIProxyAPI/releases/download/v8.1.19.2/CLIProxyAPI_8.1.19.2_windows_aarch64.zip
+  InstallerSha256: "5EB17D4828855B772EF8D34E459FB128B89198D310A39B4024ED9E64BD7EBDCB"
 ManifestType: installer
 ManifestVersion: 1.10.0
