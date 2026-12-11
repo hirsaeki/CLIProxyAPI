@@ -426,10 +426,9 @@ func (l *testSymbolLookup) callLifecycle(request []byte, reload bool) ([]byte, e
 	if schemaVersion == 0 {
 		schemaVersion = pluginabi.SchemaVersion
 	}
-	return marshalRPCResult(rpcRegistration{
-		SchemaVersion: schemaVersion,
-		Metadata:      plugin.Metadata,
-		Capabilities:  rpcCapabilitiesFromPlugin(plugin),
+	return marshalRPCResult(rpcRegistrationFork{
+		rpcRegistration: rpcRegistration{SchemaVersion: schemaVersion, Metadata: plugin.Metadata},
+		Capabilities:    rpcCapabilitiesFromPluginFork(plugin),
 	})
 }
 

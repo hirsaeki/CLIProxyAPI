@@ -36,7 +36,7 @@ func TestForkRPCModelIdentifiersCoexistWithSchema7OmitBody(t *testing.T) {
 		t.Fatalf("host features lost: %#v", lookup.lastLifecycle.HostFeatures)
 	}
 	// Exported RPC capability identifiers must not alias the plugin's slice.
-	encoded := rpcCapabilitiesFromPlugin(pluginapi.Plugin{Capabilities: source.Capabilities})
+	encoded := rpcCapabilitiesFromPluginFork(pluginapi.Plugin{Capabilities: source.Capabilities})
 	encoded.ModelProviderIdentifiers[0] = "changed"
 	if source.Capabilities.ModelProviderIdentifiers[0] != "vertex" {
 		t.Fatal("RPC identifiers alias plugin capabilities")
@@ -57,7 +57,7 @@ func TestForkRPCModelIdentifiersCoexistWithBodyPatchSchemaGate(t *testing.T) {
 			source.Capabilities.RequestInterceptorOmitBodyAfter = true
 			source.Capabilities.RequestInterceptorPatchBodyBefore = true
 			source.Capabilities.RequestInterceptorPatchBodyAfter = true
-			encoded := rpcCapabilitiesFromPlugin(source)
+			encoded := rpcCapabilitiesFromPluginFork(source)
 			raw, errMarshal := json.Marshal(encoded)
 			if errMarshal != nil {
 				t.Fatal(errMarshal)
