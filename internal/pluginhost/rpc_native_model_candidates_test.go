@@ -16,7 +16,7 @@ func TestRPCCapabilitiesIncludeModelProviderIdentifiers(t *testing.T) {
 		ModelProviderIdentifiers: []string{"vertex", "custom-vertex"},
 	}}
 
-	caps := rpcCapabilitiesFromPlugin(plugin)
+	caps := rpcCapabilitiesFromPluginFork(plugin)
 	if !caps.ModelProvider || !reflect.DeepEqual(caps.ModelProviderIdentifiers, []string{"vertex", "custom-vertex"}) {
 		t.Fatalf("RPC capabilities = %#v", caps)
 	}
