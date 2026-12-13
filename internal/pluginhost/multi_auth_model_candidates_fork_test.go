@@ -108,7 +108,7 @@ func TestRPCMultiAuthCapabilityDetectionFork(t *testing.T) {
 				ModelProvider:            modelProviderFunc{},
 				ModelProviderIdentifiers: []string{"vertex"},
 			}}
-			caps := rpcCapabilitiesFromPlugin(source)
+			caps := rpcCapabilitiesFromPluginFork(source)
 			if caps.AuthProvider != tt.want || !caps.ModelProvider || !reflect.DeepEqual(caps.ModelProviderIdentifiers, []string{"vertex"}) {
 				t.Fatalf("capabilities = %#v, want auth provider %v", caps, tt.want)
 			}

@@ -298,8 +298,8 @@ func registerRPCPluginWithOutcome(ctx context.Context, host *Host, id string, cl
 	return plugin, true, nil
 }
 
-func callPluginLifecycleRegistration(ctx context.Context, client pluginClient, method string, request rpcLifecycleRequest) (rpcRegistration, bool, error) {
-	var zero rpcRegistration
+func callPluginLifecycleRegistration(ctx context.Context, client pluginClient, method string, request rpcLifecycleRequest) (rpcRegistrationFork, bool, error) {
+	var zero rpcRegistrationFork
 	rawRequest, errMarshal := json.Marshal(sanitizePluginRequest(request))
 	if errMarshal != nil {
 		return zero, false, fmt.Errorf("marshal plugin request %s: %w", method, errMarshal)
@@ -312,7 +312,7 @@ func callPluginLifecycleRegistration(ctx context.Context, client pluginClient, m
 	if errUnmarshal := json.Unmarshal(rawResp, &envelope); errUnmarshal != nil {
 		return zero, true, fmt.Errorf("decode plugin envelope %s: %w", method, errUnmarshal)
 	}
-	out, errDecode := decodeEnvelopeResult[rpcRegistration](envelope)
+	out, errDecode := decodeEnvelopeResult[rpcRegistrationFork](envelope)
 	if errDecode != nil {
 		if !envelope.OK {
 			return zero, false, errDecode

@@ -56,11 +56,10 @@ func TestRPCAuthEntriesNativeCandidatesFork(t *testing.T) {
 	client := &lifecycleTestClient{call: func(_ context.Context, method string, request []byte) ([]byte, error) {
 		switch method {
 		case pluginabi.MethodPluginRegister:
-			return marshalRPCResult(rpcRegistration{
-				SchemaVersion: pluginabi.SchemaVersion,
-				Metadata:      pluginapi.Metadata{Name: "Portal Plugin", Logo: "https://example.invalid/default.svg"},
-				Capabilities: rpcCapabilities{
-					AuthProvider: true, ModelProvider: true,
+			return marshalRPCResult(rpcRegistrationFork{
+				rpcRegistration: rpcRegistration{SchemaVersion: pluginabi.SchemaVersion, Metadata: pluginapi.Metadata{Name: "Portal Plugin", Logo: "https://example.invalid/default.svg"}},
+				Capabilities: rpcCapabilitiesFork{
+					rpcCapabilities:          rpcCapabilities{AuthProvider: true, ModelProvider: true},
 					ModelProviderIdentifiers: []string{"vertex"},
 				},
 			})
