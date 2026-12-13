@@ -17,3 +17,16 @@ func journalSharedRefreshReceipt[T any](ctx context.Context, journal RefreshJour
 		return value, nil
 	}, decode)
 }
+
+// RefreshTokens exchanges the outer grant and records a successful coalesced
+// result in this caller's journal before returning it.
+func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*CodexTokenData, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tokens, errRefresh := o.refreshTokensOuter(ctx, refreshToken)
+	if errRefresh != nil {
+		return nil, errRefresh
+	}
+	return journalSharedRefreshReceipt(ctx, o.journal(ctx), ClientID, refreshToken, tokens, decodeRefreshReceipt)
+}
