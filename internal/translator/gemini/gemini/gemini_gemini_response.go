@@ -7,13 +7,10 @@ import (
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 )
 
-// PassthroughGeminiResponseStream extracts SSE event data or forwards bare Gemini payloads.
+// PassthroughGeminiResponseStream forwards Gemini responses unchanged.
 func PassthroughGeminiResponseStream(_ context.Context, _ string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, _ *any) [][]byte {
-	if payload, isSSE := translatorcommon.SSEEventPayload(rawJSON); isSSE {
-		if len(payload) == 0 {
-			return [][]byte{}
-		}
-		rawJSON = payload
+	if bytes.HasPrefix(rawJSON, []byte("data:")) {
+		rawJSON = bytes.TrimSpace(rawJSON[5:])
 	}
 
 	if bytes.Equal(rawJSON, []byte("[DONE]")) {

@@ -387,10 +387,9 @@ func publishCatalogBytes(data []byte) ([]string, error) {
 	if errUnmarshal := json.Unmarshal(data, &parsed); errUnmarshal != nil {
 		return nil, errUnmarshal
 	}
-	if errValidate := validateModelsCatalog(&parsed); errValidate != nil {
+	if errValidate := validateAndApplyLocalModelsOverlayFork(&parsed); errValidate != nil {
 		return nil, errValidate
 	}
-	applyLocalModelsOverlay(&parsed, "catalog")
 	old := getModels()
 	if len(parsed.Meta) == 0 && old != nil {
 		parsed.Meta = old.Meta

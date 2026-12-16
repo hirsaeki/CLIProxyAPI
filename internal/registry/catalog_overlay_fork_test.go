@@ -17,7 +17,7 @@ func TestForkCatalogSourceRefreshPreservesLocalOverlay(t *testing.T) {
 			t.Setenv(localModelsOverlayEnv, "")
 			base := testModelsCatalog()
 			data := mustMarshalCatalog(t, base)
-			if errLoad := loadModelsFromBytes(data, "test"); errLoad != nil {
+			if _, errLoad := publishCatalogBytes(data); errLoad != nil {
 				t.Fatal(errLoad)
 			}
 			overlayPath := writeModelsOverlayFile(t, staticModelsJSON{

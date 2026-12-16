@@ -44,8 +44,8 @@ func TestLoadModelsFromBytesAppliesLocalGoogleOverlay(t *testing.T) {
 	}
 	t.Setenv(localModelsOverlayEnv, writeModelsOverlayFile(t, overlay))
 
-	if err := loadModelsFromBytes(mustMarshalCatalog(t, base), "test"); err != nil {
-		t.Fatalf("loadModelsFromBytes() error = %v", err)
+	if _, err := publishCatalogBytes(mustMarshalCatalog(t, base)); err != nil {
+		t.Fatalf("loadModelsFromBytesForkFixture() error = %v", err)
 	}
 
 	if got := lookupModelByID(GetGeminiModels(), "gemini-local-preview"); got == nil {
@@ -85,8 +85,8 @@ func TestCatalogRefreshKeepsLocalOverlayAfterRemoteRefresh(t *testing.T) {
 	}
 	t.Setenv(localModelsOverlayEnv, writeModelsOverlayFile(t, overlay))
 
-	if err := loadModelsFromBytes(mustMarshalCatalog(t, base), "initial"); err != nil {
-		t.Fatalf("loadModelsFromBytes() error = %v", err)
+	if _, err := publishCatalogBytes(mustMarshalCatalog(t, base)); err != nil {
+		t.Fatalf("loadModelsFromBytesForkFixture() error = %v", err)
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -122,8 +122,8 @@ func TestCatalogRefreshDoesNotNotifyWhenRemoteMatchesCurrentOverlay(t *testing.T
 	}
 	t.Setenv(localModelsOverlayEnv, writeModelsOverlayFile(t, overlay))
 
-	if err := loadModelsFromBytes(mustMarshalCatalog(t, base), "initial"); err != nil {
-		t.Fatalf("loadModelsFromBytes() error = %v", err)
+	if _, err := publishCatalogBytes(mustMarshalCatalog(t, base)); err != nil {
+		t.Fatalf("loadModelsFromBytesForkFixture() error = %v", err)
 	}
 
 	var notified []string
@@ -159,8 +159,8 @@ func TestInvalidLocalOverlayDoesNotBlockBaseCatalog(t *testing.T) {
 	}
 	t.Setenv(localModelsOverlayEnv, path)
 
-	if err := loadModelsFromBytes(mustMarshalCatalog(t, base), "test"); err != nil {
-		t.Fatalf("loadModelsFromBytes() error = %v", err)
+	if _, err := publishCatalogBytes(mustMarshalCatalog(t, base)); err != nil {
+		t.Fatalf("loadModelsFromBytesForkFixture() error = %v", err)
 	}
 
 	if got := lookupModelByID(GetGeminiModels(), "gemini-base"); got == nil {
@@ -175,8 +175,8 @@ func TestMissingLocalOverlayDoesNotBlockBaseCatalog(t *testing.T) {
 	base.Gemini = []*ModelInfo{{ID: "gemini-base", DisplayName: "Gemini Base"}}
 	t.Setenv(localModelsOverlayEnv, filepath.Join(t.TempDir(), "missing-models.json"))
 
-	if err := loadModelsFromBytes(mustMarshalCatalog(t, base), "test"); err != nil {
-		t.Fatalf("loadModelsFromBytes() error = %v", err)
+	if _, err := publishCatalogBytes(mustMarshalCatalog(t, base)); err != nil {
+		t.Fatalf("loadModelsFromBytesForkFixture() error = %v", err)
 	}
 
 	if got := lookupModelByID(GetGeminiModels(), "gemini-base"); got == nil {
@@ -217,19 +217,20 @@ func restoreModelRefreshCallbackForTest(t *testing.T) {
 }
 
 func testModelsCatalog() staticModelsJSON {
-	return staticModelsJSON{
+	catalog := staticModelsJSON{
 		Claude:      []*ModelInfo{{ID: "claude-test"}},
 		Gemini:      []*ModelInfo{{ID: "gemini-test"}},
 		Vertex:      []*ModelInfo{{ID: "vertex-test"}},
 		AIStudio:    []*ModelInfo{{ID: "aistudio-test"}},
-		CodexFree:   []*ModelInfo{{ID: "codex-free-test"}},
-		CodexTeam:   []*ModelInfo{{ID: "codex-team-test"}},
-		CodexPlus:   []*ModelInfo{{ID: "codex-plus-test"}},
-		CodexPro:    []*ModelInfo{{ID: "codex-pro-test"}},
 		Kimi:        []*ModelInfo{{ID: "kimi-test"}},
 		Antigravity: []*ModelInfo{{ID: "antigravity-test"}},
 		XAI:         []*ModelInfo{{ID: "xai-test"}},
 	}
+	catalog.CodexFree = []*ModelInfo{{ID: "codex-free-test"}}
+	catalog.CodexTeam = []*ModelInfo{{ID: "codex-team-test"}}
+	catalog.CodexPlus = []*ModelInfo{{ID: "codex-plus-test"}}
+	catalog.CodexPro = []*ModelInfo{{ID: "codex-pro-test"}}
+	return catalog
 }
 
 func mustMarshalCatalog(t *testing.T, catalog staticModelsJSON) []byte {
