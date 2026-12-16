@@ -69,7 +69,7 @@ func TestPublishCatalogWithLocalOverlayPreservesUpdatedDevinAndMeta(t *testing.T
 	initial.Copilot = []*ModelInfo{{ID: "copilot-old"}}
 	initial.Devin = []*ModelInfo{{ID: "devin-old"}}
 	initial.Meta = []*ModelInfo{{ID: "meta-old"}}
-	if err := loadModelsFromBytes(mustMarshalCatalog(t, initial), "initial"); err != nil {
+	if _, err := publishCatalogBytes(mustMarshalCatalog(t, initial)); err != nil {
 		t.Fatalf("load initial catalog: %v", err)
 	}
 	if got := getModels(); !reflect.DeepEqual(got.Copilot, initial.Copilot) || !reflect.DeepEqual(got.Devin, initial.Devin) || !reflect.DeepEqual(got.Meta, initial.Meta) {

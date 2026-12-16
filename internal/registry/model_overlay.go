@@ -89,20 +89,30 @@ func cloneStaticModelsCatalog(data *staticModelsJSON) *staticModelsJSON {
 	if data == nil {
 		return nil
 	}
-	return &staticModelsJSON{
+	cloned := &staticModelsJSON{
 		Copilot:     cloneModelInfos(data.Copilot),
 		Claude:      cloneModelInfos(data.Claude),
 		Gemini:      cloneModelInfos(data.Gemini),
 		Vertex:      cloneModelInfos(data.Vertex),
 		AIStudio:    cloneModelInfos(data.AIStudio),
-		CodexFree:   cloneModelInfos(data.CodexFree),
-		CodexTeam:   cloneModelInfos(data.CodexTeam),
-		CodexPlus:   cloneModelInfos(data.CodexPlus),
-		CodexPro:    cloneModelInfos(data.CodexPro),
 		Kimi:        cloneModelInfos(data.Kimi),
 		Antigravity: cloneModelInfos(data.Antigravity),
 		XAI:         cloneModelInfos(data.XAI),
 		Devin:       cloneModelInfos(data.Devin),
 		Meta:        cloneModelInfos(data.Meta),
 	}
+	// Assign separately so the plan fields may be embedded by the upstream catalog.
+	cloned.CodexFree = cloneModelInfos(data.CodexFree)
+	cloned.CodexTeam = cloneModelInfos(data.CodexTeam)
+	cloned.CodexPlus = cloneModelInfos(data.CodexPlus)
+	cloned.CodexPro = cloneModelInfos(data.CodexPro)
+	return cloned
+}
+
+func validateAndApplyLocalModelsOverlayFork(data *staticModelsJSON) error {
+	if err := validateModelsCatalog(data); err != nil {
+		return err
+	}
+	applyLocalModelsOverlay(data, "catalog")
+	return nil
 }
