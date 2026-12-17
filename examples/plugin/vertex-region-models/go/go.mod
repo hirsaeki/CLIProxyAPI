@@ -8,7 +8,7 @@ require (
 )
 
 require (
-	github.com/MoeForge/moego v0.1.0-alpha.5 // indirect
+	github.com/MoeForge/moego v0.1.0-alpha.6 // indirect
 	golang.org/x/net v0.62.0 // indirect
 )
 
