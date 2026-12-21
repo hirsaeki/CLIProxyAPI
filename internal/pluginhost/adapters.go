@@ -645,15 +645,16 @@ func (h *Host) callModelsForAuth(ctx context.Context, record capabilityRecord, p
 			candidateModels = append(candidateModels, registryModelInfoToPluginModelInfo(candidate))
 		}
 	}
-	return provider.ModelsForAuth(ctx, pluginapi.AuthModelRequest{
-		Plugin:          record.meta,
-		AuthID:          auth.ID,
-		AuthProvider:    auth.Provider,
-		StorageJSON:     storageJSONFromAuth(auth),
-		Metadata:        cloneAnyMap(auth.Metadata),
-		Attributes:      cloneStringMap(auth.Attributes),
-		CandidateModels: candidateModels,
-		Host:            h.hostConfigSummary(),
-		HTTPClient:      h.newHTTPClient(auth),
-	})
+	req := pluginapi.AuthModelRequest{
+		Plugin:       record.meta,
+		AuthID:       auth.ID,
+		AuthProvider: auth.Provider,
+		StorageJSON:  storageJSONFromAuth(auth),
+		Metadata:     cloneAnyMap(auth.Metadata),
+		Attributes:   cloneStringMap(auth.Attributes),
+		Host:         h.hostConfigSummary(),
+		HTTPClient:   h.newHTTPClient(auth),
+	}
+	req.CandidateModels = candidateModels
+	return provider.ModelsForAuth(ctx, req)
 }
