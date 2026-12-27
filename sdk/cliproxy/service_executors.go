@@ -690,14 +690,14 @@ func (s *Service) tryRegisterPluginModelsForAuthWithConfigFenced(ctx context.Con
 	return s.tryRegisterPluginModelsBeforeNativeCandidatesFork(ctx, cfg, a, fence, provider, authKind, excluded)
 }
 
-func (s *Service) tryRegisterPluginModelsWithCandidatesFork(ctx context.Context, cfg *config.Config, a *coreauth.Auth, fence modelRegistrationFence, provider, authKind string, excluded []string, candidates []*ModelInfo) (bool, bool) {
+func (s *Service) tryRegisterPluginModelsWithCandidatesFork(ctx context.Context, cfg *config.Config, a *coreauth.Auth, fence modelRegistrationFence, provider, authKind string, excluded []string, nativeCandidates []*ModelInfo) (bool, bool) {
 	if s == nil || s.pluginHost == nil || a == nil {
 		return false, true
 	}
 	if ctx != nil && ctx.Err() != nil {
 		return true, true
 	}
-	result := resolvePluginModelsForAuth(s.pluginHost, ctx, a, candidates)
+	result := resolvePluginModelsForAuth(s.pluginHost, ctx, a, nativeCandidates)
 	if ctx != nil && ctx.Err() != nil {
 		return true, true
 	}
@@ -787,9 +787,9 @@ func (s *Service) tryRegisterPluginModelsWithCandidatesFork(ctx context.Context,
 		models = s.copilotPublicPluginModels(activeAuth, models)
 	}
 	models = s.applyOAuthModelAvailability(providerKey, activeAuth.ID, activeAuthKind, models)
-	var publishedCandidates []*ModelInfo
+	var candidates []*ModelInfo
 	if !strings.EqualFold(strings.TrimSpace(activeAuthKind), coreauth.AuthKindAPIKey) {
-		publishedCandidates = normalizeModelsForRegistration(models)
+		candidates = normalizeModelsForRegistration(models)
 	}
 	models = applyExcludedModels(models, activeExcluded)
 	models = applyOAuthModelAliasForAuth(cfg, providerKey, activeAuthKind, activeAuth.Attributes, models)
@@ -809,10 +809,10 @@ func (s *Service) tryRegisterPluginModelsWithCandidatesFork(ctx context.Context,
 	}
 	if len(models) > 0 {
 		models = applyOAuthSettingsForAuth(cfg, providerKey, activeAuthKind, models)
-		return true, s.registerResolvedModelsWithCandidatesForAuthFenced(activeAuth, publicationFence, providerKey, applyModelPrefixes(models, activeAuth.Prefix, cfg != nil && cfg.ForceModelPrefix), publishedCandidates)
+		return true, s.registerResolvedModelsWithCandidatesForAuthFenced(activeAuth, publicationFence, providerKey, applyModelPrefixes(models, activeAuth.Prefix, cfg != nil && cfg.ForceModelPrefix), candidates)
 	}
-	if len(publishedCandidates) > 0 {
-		return true, s.registerResolvedModelsWithCandidatesForAuthFenced(activeAuth, publicationFence, providerKey, nil, publishedCandidates)
+	if len(candidates) > 0 {
+		return true, s.registerResolvedModelsWithCandidatesForAuthFenced(activeAuth, publicationFence, providerKey, nil, candidates)
 	}
 	return true, s.unregisterModelsForAuthFenced(activeAuth, publicationFence)
 }

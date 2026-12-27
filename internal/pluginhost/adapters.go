@@ -642,7 +642,7 @@ func (h *Host) callModelsForAuth(ctx context.Context, record capabilityRecord, p
 	candidateModels := make([]pluginapi.ModelInfo, 0, len(candidates))
 	for _, candidate := range candidates {
 		if candidate != nil {
-			candidateModels = append(candidateModels, registryModelInfoToPluginModelInfo(candidate))
+			candidateModels = append(candidateModels, registryModelInfoToPluginModelInfoFork(candidate))
 		}
 	}
 	req := pluginapi.AuthModelRequest{

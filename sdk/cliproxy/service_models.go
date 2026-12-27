@@ -267,8 +267,12 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				if providerKey == "" {
 					providerKey = "openai-compatibility"
 				}
+				if len(ms) > 0 && len(excluded) > 0 {
+					published = s.registerCompatModelsWithExclusionsFork(a, fence, providerKey, ms, excluded, cfg.ForceModelPrefix)
+					return true
+				}
 				if len(ms) > 0 {
-					ms = s.appendPluginModels(providerKey, ms, excluded)
+					ms = s.appendPluginModels(providerKey, ms, nil)
 					published = s.registerResolvedModelsForAuthFenced(a, fence, providerKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
 				} else {
 					ms = s.appendPluginModels(providerKey, nil, excluded)
@@ -296,8 +300,12 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 						providerKey = "openai-compatibility"
 					}
 					ms := cached.models
+					if len(ms) > 0 && len(excluded) > 0 {
+						published = s.registerCompatModelsWithExclusionsFork(a, fence, providerKey, ms, excluded, cfg.ForceModelPrefix)
+						return published
+					}
 					if len(ms) > 0 {
-						ms = s.appendPluginModels(providerKey, ms, excluded)
+						ms = s.appendPluginModels(providerKey, ms, nil)
 						published = s.registerResolvedModelsForAuthFenced(a, fence, providerKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
 					} else {
 						ms = s.appendPluginModels(providerKey, nil, excluded)
@@ -328,7 +336,7 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 		}
 	}
 	models = s.applyOAuthModelAvailability(provider, a.ID, authKind, models)
-	models = applyExcludedModels(models, excluded)
+	models = applyExcludedModelsFork(models, excluded)
 	if providerHasNativeModelCandidates(provider) {
 		if handled, published := s.tryRegisterPluginModelsWithCandidatesFork(ctx, cfg, a, fence, provider, authKind, excluded, models); handled {
 			return published

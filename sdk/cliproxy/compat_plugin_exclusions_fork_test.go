@@ -24,11 +24,13 @@ func TestCompatStaticPluginExclusionsFork(t *testing.T) {
 		{name: "no matching config"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, ownRules := range []bool{false, true} {
-				t.Run(map[bool]string{false: "global", true: "credential override"}[ownRules], func(t *testing.T) {
+			for _, rules := range []string{"none", "global", "credential override"} {
+				t.Run(rules, func(t *testing.T) {
 					cfg := &config.Config{
-						SDKConfig:           config.SDKConfig{ForceModelPrefix: true},
-						OAuthExcludedModels: map[string][]string{"openai-compatibility": {pluginStaticGlobalModel}},
+						SDKConfig: config.SDKConfig{ForceModelPrefix: true},
+					}
+					if rules != "none" {
+						cfg.OAuthExcludedModels = map[string][]string{"openai-compatibility": {pluginStaticGlobalModel}}
 					}
 					if tc.configured {
 						entry := config.OpenAICompatibility{Name: name}
@@ -45,7 +47,7 @@ func TestCompatStaticPluginExclusionsFork(t *testing.T) {
 						Status:     coreauth.StatusActive,
 						Attributes: map[string]string{"auth_kind": "oauth", "compat_name": name, "provider_key": providerKey},
 					}
-					if ownRules {
+					if rules == "credential override" {
 						auth.Attributes["excluded_models"] = pluginStaticCredentialModel
 					}
 					reg := GlobalModelRegistry()
@@ -58,8 +60,8 @@ func TestCompatStaticPluginExclusionsFork(t *testing.T) {
 						t.Fatal("current compatible registration was rejected")
 					}
 					for id, want := range map[string]bool{
-						pluginStaticGlobalModel:     ownRules,
-						pluginStaticCredentialModel: !ownRules,
+						pluginStaticGlobalModel:     rules != "global",
+						pluginStaticCredentialModel: rules != "credential override",
 						"native-kept":               tc.native,
 					} {
 						if got := reg.ClientSupportsModel(auth.ID, "team/"+id); got != want {
