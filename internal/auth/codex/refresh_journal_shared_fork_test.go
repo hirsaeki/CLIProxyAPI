@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
-	"golang.org/x/sync/singleflight"
 )
 
 type receiptContextJournalFork struct {
@@ -92,10 +91,10 @@ func TestSharedRefreshCallersKeepDistinctJournalsFork(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			resetCodexRefreshGroupForTest()
-			siwcRefreshGroup = singleflight.Group{}
+			siwcRefreshGroup.Clear()
 			t.Cleanup(func() {
 				resetCodexRefreshGroupForTest()
-				siwcRefreshGroup = singleflight.Group{}
+				siwcRefreshGroup.Clear()
 			})
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
