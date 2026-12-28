@@ -1,0 +1,33 @@
+name: Fork Vertex Google documentation smoke
+
+on:
+  schedule:
+    - cron: "43 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/fork-vertex-docs-smoke.yml"
+      - "internal/vertexlocations/live_smoke_fork_test.go"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-vertex-docs-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  live-smoke:
+    if: github.repository == 'hirsaeki/CLIProxyAPI'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Validate official Google locations with both catalog parsers
+        env:
+          CPA_VERTEX_LIVE_SMOKE: "1"
+        run: go test -count=1 -v ./internal/vertexlocations -run '^TestLiveOfficialLocationMatrixFork$'
