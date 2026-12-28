@@ -54,24 +54,28 @@ func RequiresManagedFileAuthSaveFork(ctx context.Context) bool {
 	return requireAuthPersistenceFork(ctx)
 }
 
-func skippedManagedAuthSaveFork(ctx context.Context) error {
-	if requireAuthPersistenceFork(ctx) {
-		return errAuthNotPersistedFork
-	}
-	return nil
+// managedAuthSaveTrackerFork keeps strict managed-file policy checks out of the
+// shared persistence path. A skipped save is distinct from a successful save.
+type managedAuthSaveTrackerFork struct {
+	Store
+	saved bool
 }
 
-func saveManagedAuthFork(ctx context.Context, store Store, auth *Auth) error {
-	strict := requireAuthPersistenceFork(ctx)
-	if strict {
-		managed, ok := store.(managedFileAuthStoreFork)
-		if !ok || !managed.SupportsManagedFileAuthFork() {
-			return errAuthNotPersistedFork
-		}
+func (t *managedAuthSaveTrackerFork) Save(ctx context.Context, auth *Auth) (string, error) {
+	managed, ok := t.Store.(managedFileAuthStoreFork)
+	if !ok || !managed.SupportsManagedFileAuthFork() {
+		return "", errAuthNotPersistedFork
 	}
-	path, err := store.Save(ctx, auth)
-	if err == nil && path == "" && strict {
-		return errAuthNotPersistedFork
+	path, err := t.Store.Save(ctx, auth)
+	if err == nil && path == "" {
+		return "", errAuthNotPersistedFork
 	}
-	return err
+	t.saved = err == nil
+	return path, err
+}
+
+func (t *managedAuthSaveTrackerFork) requireSaved(err *error) {
+	if *err == nil && !t.saved {
+		*err = errAuthNotPersistedFork
+	}
 }
