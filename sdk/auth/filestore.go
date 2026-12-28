@@ -374,6 +374,16 @@ func (s *FileTokenStore) readAuthFiles(path, baseDir string) ([]*cliproxyauth.Au
 					}
 				}
 				cliproxyauth.ApplyCustomHeadersFromMetadata(auth)
+				if auth.LastRefreshedAt.IsZero() {
+					if ts := auth.EffectiveLastRefreshedAt(); !ts.IsZero() {
+						auth.LastRefreshedAt = ts
+					} else if !cliproxyauth.IsPluginVirtualAuth(auth) {
+						if ts, ok := cliproxyauth.LastRefreshTimestampFromMetadata(metadata); ok {
+							auth.LastRefreshedAt = ts
+						}
+					}
+				}
+				auth.RecordCodexOuterBaseline()
 			}
 			return auths, nil
 		}
@@ -395,6 +405,7 @@ func (s *FileTokenStore) readAuthFiles(path, baseDir string) ([]*cliproxyauth.Au
 	if p, ok := metadata["proxy_url"].(string); ok {
 		proxyURL = strings.TrimSpace(p)
 	}
+	lastRefreshedAt, _ := cliproxyauth.LastRefreshTimestampFromMetadata(metadata)
 	auth := &cliproxyauth.Auth{
 		ID:       id,
 		Provider: provider,
@@ -412,7 +423,7 @@ func (s *FileTokenStore) readAuthFiles(path, baseDir string) ([]*cliproxyauth.Au
 		Metadata:         metadata,
 		CreatedAt:        info.ModTime(),
 		UpdatedAt:        info.ModTime(),
-		LastRefreshedAt:  time.Time{},
+		LastRefreshedAt:  lastRefreshedAt,
 		NextRefreshAfter: time.Time{},
 	}
 	if kind := cliproxyauth.ResolveFileAuthKind(auth); kind != "" {
@@ -422,6 +433,7 @@ func (s *FileTokenStore) readAuthFiles(path, baseDir string) ([]*cliproxyauth.Au
 		auth.Attributes["email"] = email
 	}
 	cliproxyauth.ApplyCustomHeadersFromMetadata(auth)
+	auth.RecordCodexOuterBaseline()
 	return []*cliproxyauth.Auth{auth}, nil
 }
 
