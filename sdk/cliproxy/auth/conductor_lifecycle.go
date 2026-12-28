@@ -932,11 +932,11 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 	refreshPatchBeforeSave := auth.CodexRefreshPatch
 	persistMetaMint := (mode == updateModePrepare || mode == updateModeRefresh) && strings.EqualFold(strings.TrimSpace(auth.Provider), "meta")
 	if errPersist := m.persistLocked(ctx, auth); errPersist != nil {
+		// A minted Meta key must reach the store before requests can use it.
 		if requireAuthPersistenceFork(ctx) {
 			m.mu.Unlock()
 			return nil, false, baseSuperseded, false, fmt.Errorf("persist managed auth: %w", errPersist)
 		}
-		// A minted Meta key must reach the store before requests can use it.
 		if persistMetaMint {
 			m.mu.Unlock()
 			return nil, false, baseSuperseded, false, fmt.Errorf("persist meta auth: %w", errPersist)
@@ -949,10 +949,13 @@ func (m *Manager) updateInternalLockedWithOptions(ctx context.Context, base, aut
 		return nil, false, true, false, fmt.Errorf("auth %s changed registration during persistence", auth.ID)
 	}
 	mergeAuthSaveDelta(auth, existingBeforeSave, existing, false)
-	clearStaleDisabledAvailability(existingBeforeSave, auth, now)
 	if m.migrateAuthAliasModelStatesLocked(auth, nil, now, false) {
 		cooldownStateChanged = true
 		updateAggregatedAvailability(auth, now)
+	} else {
+		// The re-enable guard only applies when there are no model states;
+		// alias migration is a no-op for that case.
+		clearStaleDisabledAvailability(existingBeforeSave, auth, now)
 	}
 	if (auth.RejectedAccessToken == "" && existing.RejectedAccessToken != "") || (auth.RejectedSIWCAccessToken == "" && existing.RejectedSIWCAccessToken != "") {
 		probe := auth.Clone()
@@ -1463,30 +1466,37 @@ type authPersistLock struct {
 	lastGeneration uint64
 }
 
-func (m *Manager) persist(ctx context.Context, auth *Auth) error {
+func (m *Manager) persist(ctx context.Context, auth *Auth) (errResult error) {
 	m.mu.RLock()
 	store := m.store
 	m.mu.RUnlock()
+	if requireAuthPersistenceFork(ctx) {
+		tracked := &managedAuthSaveTrackerFork{Store: store}
+		if store != nil {
+			store = tracked
+		}
+		defer tracked.requireSaved(&errResult)
+	}
 	if store == nil || auth == nil {
-		return skippedManagedAuthSaveFork(ctx)
+		return nil
 	}
 	if errWeight := ValidateAuthWeight(auth); errWeight != nil {
 		return fmt.Errorf("persist auth: %w", errWeight)
 	}
 	if IsConfigAPIKeyAuth(auth) {
-		return skippedManagedAuthSaveFork(ctx)
+		return nil
 	}
 	if auth.Attributes != nil {
 		if v := strings.ToLower(strings.TrimSpace(auth.Attributes["runtime_only"])); v == "true" {
-			return skippedManagedAuthSaveFork(ctx)
+			return nil
 		}
 	}
 	if IsPluginVirtualAuth(auth) {
-		return skippedManagedAuthSaveFork(ctx)
+		return nil
 	}
 	// Skip persistence when metadata is absent (e.g., runtime-only auths).
 	if auth.Metadata == nil {
-		return skippedManagedAuthSaveFork(ctx)
+		return nil
 	}
 
 	lockVal, _ := m.persistLocks.LoadOrStore(auth.ID, &authPersistLock{})
@@ -1495,28 +1505,30 @@ func (m *Manager) persist(ctx context.Context, auth *Auth) error {
 		pLock.mu.Lock()
 		defer pLock.mu.Unlock()
 		if auth.RegistrationEpoch < pLock.lastEpoch || (auth.RegistrationEpoch == pLock.lastEpoch && auth.Generation < pLock.lastGeneration) {
-			return skippedManagedAuthSaveFork(ctx)
+			return nil
 		}
 		pLock.lastEpoch = auth.RegistrationEpoch
 		pLock.lastGeneration = auth.Generation
 		if shouldSkipPersist(ctx) {
-			return skippedManagedAuthSaveFork(ctx)
+			return nil
 		}
 		releaseFg, errWait := m.beginForegroundStoreSave(ctx)
 		if errWait != nil {
 			return errWait
 		}
 		defer releaseFg()
-		return saveManagedAuthFork(ctx, store, auth)
+		_, err := store.Save(ctx, auth)
+		return err
 	}
 
 	if shouldSkipPersist(ctx) {
-		return skippedManagedAuthSaveFork(ctx)
+		return nil
 	}
 	releaseFg, errWait := m.beginForegroundStoreSave(ctx)
 	if errWait != nil {
 		return errWait
 	}
 	defer releaseFg()
-	return saveManagedAuthFork(ctx, store, auth)
+	_, err := store.Save(ctx, auth)
+	return err
 }
