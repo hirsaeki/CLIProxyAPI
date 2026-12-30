@@ -455,10 +455,10 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 		if aliasResult.ForceMapping && strings.TrimSpace(aliasResult.OriginalAlias) != "" {
 			rewriter = NewStreamRewriter(StreamRewriteOptions{RewriteModel: aliasResult.OriginalAlias})
 		}
-		var forwardedPayload bool
+		var forwardedErrorFrameFork bool
 		var sawOtherIncompleteFork bool
 		recordObservedFork := func(err error, ctxErr error) (error, bool) {
-			if !forwardedPayload || sawCompleted || sawOtherIncompleteFork || ctxErr == nil ||
+			if !forwardedErrorFrameFork || sawCompleted || sawOtherIncompleteFork || ctxErr == nil ||
 				!retainObservedStreamFailureFork(err) ||
 				!outcomeState.CompareAndSwap(streamOutcomeNone, streamOutcomeFailure) {
 				return err, false
@@ -573,7 +573,7 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 			chunk.Payload = payload
 			if ctx == nil {
 				out <- chunk
-				forwardedPayload = true
+				forwardedErrorFrameFork = forwardedErrorFrameFork || containsObservedStreamErrorFrameFork(payload)
 				return true
 			}
 			select {
@@ -581,7 +581,7 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 				forward = false
 				return false
 			case out <- chunk:
-				forwardedPayload = true
+				forwardedErrorFrameFork = forwardedErrorFrameFork || containsObservedStreamErrorFrameFork(payload)
 				return true
 			}
 		}

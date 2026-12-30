@@ -142,3 +142,14 @@ func wrapObservedStreamRecorderFork[T func(error) bool | func(error, bool) bool]
 	}
 	return next
 }
+
+// The fork records an already-presented error, not an error that arrives
+// after cancellation of an ordinary successful content chunk.
+func containsObservedStreamErrorFrameFork(payload []byte) bool {
+	for _, line := range bytes.Split(payload, []byte("\n")) {
+		if bytes.Equal(bytes.TrimSpace(line), []byte("event: error")) {
+			return true
+		}
+	}
+	return false
+}
