@@ -102,3 +102,43 @@ func (f observedStreamFailureFork) record(ctx context.Context, m *Manager, err e
 	}
 	return err
 }
+
+// observeCanceledStreamErrorFork gates the upstream cancellation path on the
+// initial context snapshot. A live snapshot must not be reclassified as
+// canceled by a later Err call. An already-canceled context stays canceled.
+func observeCanceledStreamErrorFork(ctx context.Context, chunk *cliproxyexecutor.StreamChunk, failed *bool, record func(error, error) (error, bool)) error {
+	ctxErr := ctx.Err()
+	if ctxErr != nil {
+		if err, recorded := record(chunk.Err, ctxErr); recorded {
+			chunk.Err = err
+			*failed = true
+			return nil
+		}
+	}
+	return ctxErr
+}
+
+type observedStreamRecorderKeyFork struct{}
+
+func withObservedStreamRecorderFork(ctx context.Context, record func(error) bool) context.Context {
+	return context.WithValue(ctx, observedStreamRecorderKeyFork{}, record)
+}
+
+// Keep the observer independent of the upstream drain recorder signature.
+// The optional pairing flag belongs to the upstream recorder, not the fork.
+func wrapObservedStreamRecorderFork[T func(error) bool | func(error, bool) bool](ctx context.Context, next T) T {
+	if ctx == nil {
+		return next
+	}
+	observe, _ := ctx.Value(observedStreamRecorderKeyFork{}).(func(error) bool)
+	if observe == nil {
+		return next
+	}
+	switch fn := any(next).(type) {
+	case func(error) bool:
+		return any(func(err error) bool { return observe(err) || fn(err) }).(T)
+	case func(error, bool) bool:
+		return any(func(err error, paired bool) bool { return observe(err) || fn(err, paired) }).(T)
+	}
+	return next
+}
