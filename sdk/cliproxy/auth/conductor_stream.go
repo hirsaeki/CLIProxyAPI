@@ -317,7 +317,6 @@ func (m *Manager) drainCanceledStreamChunks(
 	executionSeq uint64,
 	ch <-chan cliproxyexecutor.StreamChunk,
 	outcomeState *atomic.Int32,
-	observeFork ...func(error) bool,
 ) bool {
 	if ch == nil {
 		return false
@@ -327,9 +326,6 @@ func (m *Manager) drainCanceledStreamChunks(
 		return false
 	}
 	tryRecord := func(err error) bool {
-		if len(observeFork) != 0 && observeFork[0](err) {
-			return true
-		}
 		if err == nil || !shouldRecordCanceledUpstreamError(provider, err) {
 			return false
 		}
@@ -353,6 +349,7 @@ func (m *Manager) drainCanceledStreamChunks(
 		m.recordCanceledUpstreamCooldownWithStateOnly(ctx, active, provider, resultModel, routeModel, opts, err, ephemeral, recordSeq, stateOnly)
 		return true
 	}
+	tryRecord = wrapObservedStreamRecorderFork(ctx, tryRecord)
 	for {
 		select {
 		case chunk, ok := <-ch:
@@ -458,10 +455,10 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 		if aliasResult.ForceMapping && strings.TrimSpace(aliasResult.OriginalAlias) != "" {
 			rewriter = NewStreamRewriter(StreamRewriteOptions{RewriteModel: aliasResult.OriginalAlias})
 		}
-		var forwardedPayload bool
+		var forwardedErrorFrameFork bool
 		var sawOtherIncompleteFork bool
 		recordObservedFork := func(err error, ctxErr error) (error, bool) {
-			if !forwardedPayload || sawCompleted || sawOtherIncompleteFork || ctxErr == nil ||
+			if !forwardedErrorFrameFork || sawCompleted || sawOtherIncompleteFork || ctxErr == nil ||
 				!retainObservedStreamFailureFork(err) ||
 				!outcomeState.CompareAndSwap(streamOutcomeNone, streamOutcomeFailure) {
 				return err, false
@@ -475,12 +472,9 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 			return failure.record(context.WithoutCancel(ctx), m, err), true
 		}
 		emit := func(chunk cliproxyexecutor.StreamChunk) bool {
-			if chunk.Err != nil && !failed {
+			if chunk.Err != nil && !failed && observeCanceledStreamErrorFork(ctx, &chunk, &failed, recordObservedFork) != nil {
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					if err, recorded := recordObservedFork(chunk.Err, ctxErr); recorded {
-						chunk.Err = err
-						failed = true
-					} else if shouldRecordCanceledUpstreamError(provider, chunk.Err) {
+					if shouldRecordCanceledUpstreamError(provider, chunk.Err) {
 						if outcomeState.CompareAndSwap(streamOutcomeNone, streamOutcomeFailure) {
 							m.recordCanceledUpstreamCooldown(ctx, currentAuth(), provider, resultModel, routeModel, opts, chunk.Err, ephemeralResult, executionSeq)
 						}
@@ -579,7 +573,7 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 			chunk.Payload = payload
 			if ctx == nil {
 				out <- chunk
-				forwardedPayload = true
+				forwardedErrorFrameFork = forwardedErrorFrameFork || containsObservedStreamErrorFrameFork(payload)
 				return true
 			}
 			select {
@@ -587,7 +581,7 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 				forward = false
 				return false
 			case out <- chunk:
-				forwardedPayload = true
+				forwardedErrorFrameFork = forwardedErrorFrameFork || containsObservedStreamErrorFrameFork(payload)
 				return true
 			}
 		}
@@ -598,14 +592,15 @@ func (m *Manager) wrapStreamResultWithCancelAndAuthResolver(ctx context.Context,
 			if remaining == nil {
 				return
 			}
+			ctx := withObservedStreamRecorderFork(ctx, func(err error) bool {
+				_, recorded := recordObservedFork(err, ctx.Err())
+				return recorded
+			})
 			if failed || outcomeState.Load() == streamOutcomeFailure {
 				discardStreamChunks(remaining)
 				return
 			}
-			if m.drainCanceledStreamChunks(ctx, auth, resolveAuth, provider, resultModel, routeModel, opts, ephemeralResult, executionSeq, remaining, &outcomeState, func(err error) bool {
-				_, recorded := recordObservedFork(err, ctx.Err())
-				return recorded
-			}) {
+			if m.drainCanceledStreamChunks(ctx, auth, resolveAuth, provider, resultModel, routeModel, opts, ephemeralResult, executionSeq, remaining, &outcomeState) {
 				failed = true
 			}
 		}

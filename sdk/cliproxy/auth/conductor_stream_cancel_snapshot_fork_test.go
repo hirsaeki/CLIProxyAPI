@@ -69,3 +69,30 @@ func TestObserved502SurvivesCancellationBetweenErrorChecksFork(t *testing.T) {
 		t.Fatalf("expected one availability-neutral failed result: %+v", current)
 	}
 }
+
+func TestObservedStreamRecorderCompatibilityFork(t *testing.T) {
+	observed := &Error{HTTPStatus: http.StatusBadGateway, Code: transientTransportErrorCode}
+	other := &Error{HTTPStatus: http.StatusTooManyRequests}
+	for _, paired := range []bool{false, true} {
+		var calls int
+		ctx := withObservedStreamRecorderFork(t.Context(), func(err error) bool { return err == observed })
+		legacy := wrapObservedStreamRecorderFork(ctx, func(err error) bool {
+			calls++
+			return err == other
+		})
+		if !legacy(observed) || calls != 0 || !legacy(other) || calls != 1 {
+			t.Fatal("legacy recorder must short-circuit only the observed error")
+		}
+		calls = 0
+		flagged := wrapObservedStreamRecorderFork(ctx, func(err error, gotPaired bool) bool {
+			calls++
+			if gotPaired != paired {
+				t.Fatal("pairing flag changed")
+			}
+			return err == other
+		})
+		if !flagged(observed, paired) || calls != 0 || !flagged(other, paired) || calls != 1 {
+			t.Fatal("paired recorder must preserve flag and short-circuit only the observed error")
+		}
+	}
+}

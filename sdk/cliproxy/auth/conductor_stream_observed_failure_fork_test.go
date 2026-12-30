@@ -79,3 +79,53 @@ func TestAIStudioObservedFailureFrameKeepsOtherIncompleteMarkersFork(t *testing.
 		t.Fatal("translated frame must not override a genuine incomplete terminal")
 	}
 }
+
+func TestCanceledOrdinaryPayloadDoesNotRecordUnpaired502Fork(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	hook := closedStreamResultHookFork{results: make(chan Result, 2)}
+	manager := NewManager(nil, nil, hook)
+	auth, err := manager.Register(t.Context(), &Auth{ID: "ordinary-payload", Provider: "aistudio"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := make(chan cliproxyexecutor.StreamChunk)
+	res := manager.wrapStreamResult(ctx, auth, auth.Provider, "model", "model", nil,
+		[]cliproxyexecutor.StreamChunk{{Payload: []byte("event: content_block_delta\ndata: {\"type\":\"content_block_delta\"}\n\n")}},
+		upstream, OAuthModelAliasResult{}, false, cliproxyexecutor.Options{}, 0)
+	select {
+	case <-res.Chunks:
+	case <-time.After(time.Second):
+		t.Fatal("ordinary payload not forwarded")
+	}
+	cancel()
+	select {
+	case _, open := <-res.Chunks:
+		if open {
+			t.Fatal("unexpected extra chunk")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stream not closed")
+	}
+	select {
+	case upstream <- cliproxyexecutor.StreamChunk{Err: &Error{HTTPStatus: http.StatusBadGateway, Code: transientTransportErrorCode, Message: "unpaired upstream error"}}:
+	case <-time.After(time.Second):
+		t.Fatal("drain did not receive error")
+	}
+	// A second unbuffered send proves the first error was processed.
+	select {
+	case upstream <- cliproxyexecutor.StreamChunk{}:
+	case <-time.After(time.Second):
+		t.Fatal("drain did not proceed")
+	}
+	close(upstream)
+	current, ok := manager.GetByID(auth.ID)
+	if !ok || current.Failed != 0 || current.Success != 0 || current.Unavailable {
+		t.Fatalf("unpaired canceled error changed auth: %+v", current)
+	}
+	select {
+	case got := <-hook.results:
+		t.Fatalf("unexpected result: %+v", got)
+	default:
+	}
+}
